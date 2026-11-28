@@ -9,8 +9,8 @@
 |---|---|
 | 0. Preparación | ✅ Hecha (commit `a20721a`) |
 | 1a. Login en servidor | ✅ Hecha (commit `63d6833`) |
-| 1b. Layout tipo Monday | ⏳ Siguiente |
-| 2. Datos reales gratis | Pendiente |
+| 1b. Layout tipo Monday | ✅ Hecha |
+| 2. Datos reales gratis | ⏳ Siguiente |
 | 3. FIFA World Cup 2026 | Pendiente |
 | 4. Tracker de apuestas + EV/Kelly | Pendiente |
 
@@ -40,7 +40,7 @@
 - Tras cada intento fallido hay una pausa de 1 segundo. Hay un solo usuario.
 - En la PC local las variables van en `.env.local`, que **nunca** se sube a git.
 
-### 1b. Layout ⏳
+### 1b. Layout ✅
 - Sidebar colapsable a la izquierda con Deportes → Ligas (Fútbol: Premier, La Liga, Champions, Liga MX, MLS; NBA; NHL; NFL), más accesos a Mundial 2026 y Tracker.
 - Tabla de picks tipo Monday con estas columnas: Partido · Fecha · Local/Empate/Visita % · Recomendación · Confianza.
 - Colores de confianza: 🟢 Alta (≥65 %), 🟡 Media (50–64 %), 🔴 Baja (<50 %).

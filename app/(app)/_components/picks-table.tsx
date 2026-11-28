@@ -1,0 +1,181 @@
+import Link from "next/link";
+import {
+  confidenceOf,
+  recProbability,
+  type Confidence,
+  type FinishedMatch,
+  type League,
+  type UpcomingMatch,
+} from "@/lib/picks";
+
+// Tabla de picks al estilo Monday: cada liga es un "grupo" con su barra de
+// color a la izquierda, y la columna Confianza es una celda llena de color.
+
+const CONF: Record<Confidence, { label: string; cell: string; dot: string }> = {
+  alta: { label: "Alta", cell: "bg-brand text-black", dot: "bg-brand" },
+  media: { label: "Media", cell: "bg-warn text-black", dot: "bg-warn" },
+  baja: { label: "Baja", cell: "bg-danger text-white", dot: "bg-danger" },
+};
+
+export function PicksGroup({
+  league,
+  matches,
+  showLeagueLink = false,
+}: {
+  league: League;
+  matches: UpcomingMatch[];
+  showLeagueLink?: boolean;
+}) {
+  return (
+    <section className="mb-8">
+      <GroupTitle league={league} count={matches.length} link={showLeagueLink} />
+      {matches.length === 0 ? (
+        <Empty>Sin partidos próximos por ahora. Llegarán con los datos reales (Fase 2).</Empty>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
+          <table className="w-full min-w-[720px] border-collapse text-sm">
+            <thead>
+              <tr className="bg-card2 text-xs text-muted">
+                <Th className="sticky left-0 z-10 bg-card2 text-left">Partido</Th>
+                <Th className="text-left">Fecha</Th>
+                <Th>Local %</Th>
+                <Th>Empate %</Th>
+                <Th>Visita %</Th>
+                <Th>Recomendación</Th>
+                <Th>Confianza</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {matches.map((m) => (
+                <PickRow key={m.id} m={m} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function PickRow({ m }: { m: UpcomingMatch }) {
+  const conf = CONF[confidenceOf(m)];
+  const best = Math.max(m.hp, m.dp, m.ap);
+  return (
+    <tr className="border-t border-line bg-card hover:bg-card2">
+      {/* "sticky": en celular, al deslizar la tabla a los lados, el nombre del partido se queda fijo */}
+      <td className="sticky left-0 z-10 bg-inherit px-3 py-2">
+        <div className="font-semibold">
+          {m.home} <span className="font-normal text-muted">vs</span> {m.away}
+        </div>
+        {m.note && <div className="text-xs text-muted">{m.note}</div>}
+        {/* En celular, la confianza también se ve aquí sin tener que deslizar */}
+        <div className="mt-1 flex items-center gap-1.5 text-xs text-muted md:hidden">
+          <span className={`h-2 w-2 rounded-full ${conf.dot}`} />
+          {conf.label} · {m.rec} {recProbability(m)}%
+        </div>
+      </td>
+      <td className="px-3 py-2 whitespace-nowrap text-muted">{m.date}</td>
+      <ProbCell value={m.hp} best={m.hp === best} />
+      {/* En deportes sin empate (NBA) dp = 0 → se muestra un guion */}
+      {m.dp > 0 ? <ProbCell value={m.dp} best={m.dp === best} /> : <td className="px-3 py-2 text-center text-muted">—</td>}
+      <ProbCell value={m.ap} best={m.ap === best} />
+      <td className="px-3 py-2 text-center">
+        <span className="inline-block rounded-full border border-line bg-card2 px-2.5 py-0.5 font-semibold whitespace-nowrap">
+          {m.rec} · {recProbability(m)}%
+        </span>
+      </td>
+      {/* Celda llena de color, como los "status" de Monday */}
+      <td className={`w-28 px-3 py-2 text-center font-bold ${conf.cell}`}>{conf.label}</td>
+    </tr>
+  );
+}
+
+function ProbCell({ value, best }: { value: number; best: boolean }) {
+  return (
+    <td className="px-3 py-2">
+      <div className={`text-center tabular-nums ${best ? "font-bold text-text" : "text-muted"}`}>{value}%</div>
+      <div className="mx-auto mt-1 h-1 w-16 overflow-hidden rounded-full bg-card2">
+        <div className={`h-full ${best ? "bg-brand" : "bg-muted/50"}`} style={{ width: `${value}%` }} />
+      </div>
+    </td>
+  );
+}
+
+export function ResultsGroup({ matches }: { matches: FinishedMatch[] }) {
+  if (matches.length === 0) return null;
+  return (
+    <section className="mb-8">
+      <h2 className="mb-2 text-base font-bold text-muted">Resultados recientes</h2>
+      <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-muted/60">
+        <table className="w-full min-w-[480px] border-collapse text-sm">
+          <thead>
+            <tr className="bg-card2 text-xs text-muted">
+              <Th className="text-left">Partido</Th>
+              <Th className="text-left">Fecha</Th>
+              <Th>Resultado</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {matches.map((m) => (
+              <tr key={m.id} className="border-t border-line bg-card">
+                <td className="px-3 py-2">
+                  <div className="font-semibold">
+                    {m.home} <span className="font-normal text-muted">vs</span> {m.away}
+                  </div>
+                  {m.note && <div className="text-xs text-muted">{m.note}</div>}
+                </td>
+                <td className="px-3 py-2 text-muted">{m.date} · Final</td>
+                <td className="px-3 py-2 text-center font-bold tabular-nums">{m.score}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** Leyenda de colores de confianza */
+export function ConfidenceLegend() {
+  return (
+    <div className="flex flex-wrap gap-3 text-xs text-muted">
+      {(Object.keys(CONF) as Confidence[]).map((k) => (
+        <span key={k} className="flex items-center gap-1.5">
+          <span className={`h-2.5 w-2.5 rounded-full ${CONF[k].dot}`} />
+          {CONF[k].label}
+          <span className="opacity-70">{k === "alta" ? "≥ 65 %" : k === "media" ? "50–64 %" : "< 50 %"}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function GroupTitle({ league, count, link }: { league: League; count: number; link: boolean }) {
+  const title = (
+    <>
+      <span>{league.flag}</span> {league.name}
+    </>
+  );
+  return (
+    <h2 className="mb-2 flex items-center gap-2 text-base font-bold text-brand">
+      {link ? (
+        <Link href={`/liga/${league.id}`} className="hover:underline">
+          {title}
+        </Link>
+      ) : (
+        title
+      )}
+      <span className="text-xs font-normal text-muted">
+        {count} {count === 1 ? "pick" : "picks"}
+      </span>
+    </h2>
+  );
+}
+
+function Th({ children, className = "text-center" }: { children: string; className?: string }) {
+  return <th className={`px-3 py-2 font-semibold ${className}`}>{children}</th>;
+}
+
+export function Empty({ children }: { children: string }) {
+  return <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted">{children}</p>;
+}

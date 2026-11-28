@@ -1,24 +1,24 @@
 import { Suspense } from "react";
-import { verifySession } from "@/lib/session";
+import { ALL_LEAGUES, getUpcoming } from "@/lib/picks";
+import { ConfidenceLegend, PicksGroup } from "./_components/picks-table";
+import { PageHeader } from "./_components/page-header";
+import { LoadingTable, Private } from "./_components/private";
 
+// Página de inicio: todos los picks próximos, agrupados por liga.
 export default function Home() {
+  const leagues = ALL_LEAGUES.filter((l) => getUpcoming(l.id).length > 0);
   return (
-    <main className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-      <Suspense fallback={<p className="text-muted">Cargando…</p>}>
-        <Welcome />
+    <div className="mx-auto max-w-6xl p-4 md:p-6">
+      <PageHeader title="Todos los picks" subtitle="Datos de ejemplo · los reales llegan en la Fase 2">
+        <ConfidenceLegend />
+      </PageHeader>
+      <Suspense fallback={<LoadingTable />}>
+        <Private>
+          {leagues.map((league) => (
+            <PicksGroup key={league.id} league={league} matches={getUpcoming(league.id)} showLeagueLink />
+          ))}
+        </Private>
       </Suspense>
-    </main>
-  );
-}
-
-async function Welcome() {
-  const session = await verifySession();
-  return (
-    <>
-      <h1 className="text-2xl font-extrabold">Hola, {session.user} 👋</h1>
-      <p className="text-muted">
-        Login funcionando. Aquí irá la tabla de picks (siguiente paso).
-      </p>
-    </>
+    </div>
   );
 }

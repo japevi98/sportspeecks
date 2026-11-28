@@ -2,6 +2,7 @@ import "server-only";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 
 // La sesión es una "pulsera" (un JWT) firmada con SESSION_SECRET y guardada
 // en una cookie httpOnly: el navegador la envía, pero JavaScript no puede
@@ -59,6 +60,10 @@ export async function deleteSession() {
 
 /** Úsalo en páginas privadas: si no hay sesión válida, manda a /login. */
 export async function verifySession() {
+  // Revisar la fecha de vencimiento del JWT usa la hora actual, y Next.js no
+  // deja leer la hora mientras "pre-arma" páginas. connection() le dice:
+  // "esto solo se calcula cuando llega una visita de verdad".
+  await connection();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   const session = await decrypt(token);
   if (!session) redirect("/login");

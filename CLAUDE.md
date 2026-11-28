@@ -15,7 +15,8 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 
 - ✅ Fase 0: migración a Next.js
 - ✅ Fase 1a: login en servidor
-- ⏳ **Siguiente: Fase 1b**, el layout tipo Monday (sidebar colapsable con deportes y ligas, tabla de picks con colores de confianza)
+- ✅ Fase 1b: layout tipo Monday (sidebar colapsable, tabla de picks con colores de confianza)
+- ⏳ **Siguiente: Fase 2**, datos reales gratis con caché (football-data.org + ESPN)
 - Pendiente: que yo configure las variables de entorno en Vercel y apruebe el push de la rama `nextjs`
 
 Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel es `main`.
@@ -25,6 +26,9 @@ Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel e
 - **Next.js 16** (App Router) + TypeScript + Tailwind v4. Tiene `cacheComponents: true` en `next.config.ts`.
 - `app/login/`: página, formulario y server actions (`login`, `logout`).
 - `app/(app)/`: todo lo privado. Lo que lee la sesión va dentro de `<Suspense>` (lo exige Cache Components).
+- `app/(app)/_components/`: `app-shell` (encabezado + sidebar, cliente), `sidebar`, `picks-table`, `private` (re-verifica la sesión).
+- `app/(app)/liga/[id]/`: una página por liga (`generateStaticParams`). `mundial/` y `tracker/` son marcadores de las fases 3 y 4.
+- `lib/picks.ts`: datos de ejemplo de picks y reglas de confianza (Alta ≥65 %, Media 50–64 %, Baja <50 %). En la Fase 2 se cambian por datos reales.
 - `lib/session.ts`: sesión JWT (`jose`) en la cookie httpOnly `sp_session`, con `verifySession()`.
 - `proxy.ts`: el portero que manda a `/login` sin sesión válida (en Next 16 `middleware` se llama `proxy`).
 - `legacy/`: versión anterior en HTML/JS plano, solo como referencia. Se borra al terminar la migración.
