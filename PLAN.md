@@ -99,6 +99,7 @@ Plan original:
 - ✅ Revisión del tracker cada 30 min con GitHub Actions (gratis).
 - ✅ Se borró `legacy/`.
 - ✅ Elo de clubes para fútbol (`lib/club-elo.ts`). Prueba con ~6,000 partidos (jul 2024–nov 2026): aciertos 49.4 % → 51.9 %, log loss 1.024 → 1.000, picks de confianza alta 66 % → 74 % de aciertos. Mejor en las 7 ligas.
+- ✅ Corrección de empates (Dixon-Coles, rho −0.1) en el Elo de clubes: empates del modelo 22.8 % → 24.9 % (realidad 24.4 %), log loss 1.0003 → 0.9994. No cambia los aciertos. Se probó recomendar Empate en partidos parejos y ventaja de local distinta por liga: no mejoraron, así que no se usan (la ventaja de local por liga ya sale de los goles promedio de cada liga).
 - ⏳ Pulir el modelo con datos del tracker: forma reciente, local/visita, ajuste por alertas.
 - Pendiente: más mercados en la calculadora (Más/Menos 2.5, Ambos anotan).
 

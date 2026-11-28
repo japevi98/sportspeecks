@@ -21,7 +21,8 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 - ✅ Extra: tracker de aciertos del modelo (`/aciertos`, Neon) con archivo por temporada
 - ✅ Alertas de alineación/bajas (`lib/alerts.ts`) y Fase 4: tracker de apuestas (`/tracker`, `lib/bets.ts`, `lib/odds.ts`)
 - ✅ Mejora 1: Elo de clubes para fútbol (`lib/club-elo.ts`), probado con `scripts/backtest-elo.mjs`
-- ⏳ Siguiente: corregir empates, ventaja de local por liga, cuotas con The Odds API (plan gratis)
+- ✅ Mejora 2: corrección de empates (Dixon-Coles) en el Elo de clubes
+- ⏳ Siguiente: Elo para NBA/NHL/NFL, luego cuotas con The Odds API (plan gratis)
 - ✅ En producción desde el 28 nov 2026 (`main` = `nextjs`, fast-forward). Variables en Vercel: solo Production (las Sensitive no se pudieron poner en Preview)
 
 Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel es `main`.

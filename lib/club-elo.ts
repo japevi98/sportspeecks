@@ -24,6 +24,13 @@ const K = 20;
 const HOME_ELO = 75;
 /** Qué tanto cambia la diferencia de Elo los goles esperados. */
 const SLOPE = 0.6;
+/**
+ * Corrección de empates (Dixon-Coles). Sin ella el modelo daba 22.8 % de
+ * empates y en la realidad hay 24.4 %; con -0.1 da 24.9 %. No cambia cuántos
+ * picks acierta, pero los % quedan más cerca de la realidad (log loss 1.0003 → 0.9994),
+ * que es lo que importa al comparar contra las cuotas.
+ */
+const RHO = -0.1;
 /** Partidos mínimos que debe tener un club para usar su Elo. */
 const MIN_GAMES = 8;
 /** Desde cuándo descargamos resultados. */
@@ -103,7 +110,7 @@ export function predictClub(cr: ClubRatings, league: string, homeId: string, awa
   if ((cr.games[homeId] ?? 0) < MIN_GAMES || (cr.games[awayId] ?? 0) < MIN_GAMES) return null;
   const [baseHome, baseAway] = cr.goals[league] ?? [1.5, 1.15];
   const diff = rh - ra;
-  return predictFromGoals(baseHome * Math.exp((SLOPE * diff) / 400), baseAway * Math.exp((-SLOPE * diff) / 400));
+  return predictFromGoals(baseHome * Math.exp((SLOPE * diff) / 400), baseAway * Math.exp((-SLOPE * diff) / 400), RHO);
 }
 
 // ── Descarga de resultados ──────────────────────────────

@@ -67,13 +67,21 @@ export function predictFromElo(eloDiff: number): MatchPrediction {
   return predictFromGoals(xgHome, xgAway);
 }
 
-/** Con los goles esperados de cada lado, Poisson da la probabilidad de cada marcador. */
-export function predictFromGoals(xgHome: number, xgAway: number): MatchPrediction {
+/**
+ * Con los goles esperados de cada lado, Poisson da la probabilidad de cada marcador.
+ * `rho` (Dixon-Coles) corrige los marcadores bajos: Poisson solo se queda corto
+ * con los 0-0 y 1-1 y se pasa con los 1-0 y 0-1. Con rho = 0 no cambia nada.
+ */
+export function predictFromGoals(xgHome: number, xgAway: number, rho = 0): MatchPrediction {
   let home = 0, draw = 0, away = 0, under = 0, noBtts = 0, total = 0;
   const scores: { home: number; away: number; p: number }[] = [];
   for (let i = 0; i <= MAX_GOALS; i++) {
     for (let j = 0; j <= MAX_GOALS; j++) {
-      const p = pmf(xgHome, i) * pmf(xgAway, j);
+      let p = pmf(xgHome, i) * pmf(xgAway, j);
+      if (i === 0 && j === 0) p *= 1 - xgHome * xgAway * rho;
+      else if (i === 0 && j === 1) p *= 1 + xgHome * rho;
+      else if (i === 1 && j === 0) p *= 1 + xgAway * rho;
+      else if (i === 1 && j === 1) p *= 1 - rho;
       total += p;
       if (i > j) home += p;
       else if (i === j) draw += p;
