@@ -20,7 +20,7 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 - ✅ Fase 3: pestaña Mundial 2026 (Elo + Poisson, 104 partidos, precisión del modelo)
 - ✅ Extra: tracker de aciertos del modelo (`/aciertos`, Neon) con archivo por temporada
 - ⏳ **Siguiente: Fase 4**, tracker de apuestas + EV/Kelly con Neon
-- Pendiente: que yo configure las variables de entorno en Vercel y apruebe el push de la rama `nextjs`
+- ✅ En producción desde el 28 nov 2026 (`main` = `nextjs`, fast-forward). Variables en Vercel: solo Production (las Sensitive no se pudieron poner en Preview)
 
 Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel es `main`.
 
