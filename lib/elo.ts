@@ -64,6 +64,11 @@ function pmf(lambda: number, k: number) {
 export function predictFromElo(eloDiff: number): MatchPrediction {
   const xgHome = BASE_GOALS * Math.exp((SLOPE * eloDiff) / 400);
   const xgAway = BASE_GOALS * Math.exp((-SLOPE * eloDiff) / 400);
+  return predictFromGoals(xgHome, xgAway);
+}
+
+/** Con los goles esperados de cada lado, Poisson da la probabilidad de cada marcador. */
+export function predictFromGoals(xgHome: number, xgAway: number): MatchPrediction {
   let home = 0, draw = 0, away = 0, under = 0, noBtts = 0, total = 0;
   const scores: { home: number; away: number; p: number }[] = [];
   for (let i = 0; i <= MAX_GOALS; i++) {

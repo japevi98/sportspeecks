@@ -98,6 +98,7 @@ Plan original:
 
 - ✅ Revisión del tracker cada 30 min con GitHub Actions (gratis).
 - ✅ Se borró `legacy/`.
+- ✅ Elo de clubes para fútbol (`lib/club-elo.ts`). Prueba con ~6,000 partidos (jul 2024–nov 2026): aciertos 49.4 % → 51.9 %, log loss 1.024 → 1.000, picks de confianza alta 66 % → 74 % de aciertos. Mejor en las 7 ligas.
 - ⏳ Pulir el modelo con datos del tracker: forma reciente, local/visita, ajuste por alertas.
 - Pendiente: más mercados en la calculadora (Más/Menos 2.5, Ambos anotan).
 

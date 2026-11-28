@@ -1,6 +1,7 @@
 import "server-only";
 import { cacheLife } from "next/cache";
 import { getMatchAlerts, type Alert } from "./alerts";
+import { getClubRatings, predictClub, type ClubRatings } from "./club-elo";
 import { getScoreboard, getStandings, type EspnEvent } from "./espn";
 import { getLeague, TIME_ZONE, type League } from "./leagues";
 import { leagueGoalAverage, predictSoccer, predictUs, toPercents } from "./model";
@@ -110,8 +111,15 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
   }
 
   try {
-    const [standings, ...boards] = await Promise.all([
+    const [standings, clubElo, ...boards] = await Promise.all([
       getCachedStandings(league.espn),
+      // Elo de clubes (solo fútbol). Si falla, seguimos con el modelo de la tabla.
+      league.kind === "soccer"
+        ? getClubRatings().catch((err) => {
+            console.error("[elo clubes]", err);
+            return null;
+          })
+        : null,
       ...datesToFetch(league, now).map((d) => getScoreboard(league.espn, d)),
     ]);
 
@@ -144,7 +152,7 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         if (t > now + w.aheadDays * DAY || t < now - DAY) continue;
         // ESPN marca como "pre" también los aplazados
         if (/postponed|canceled|cancelled/i.test(e.detail)) continue;
-        upcoming.push({ ...predict(league, e, base, standings, avgGoals), soon: t <= now + SOON_DAYS * DAY, alerts: [] });
+        upcoming.push({ ...predict(league, e, base, standings, avgGoals, clubElo), soon: t <= now + SOON_DAYS * DAY, alerts: [] });
       } else {
         if (e.state === "post" && t < now - w.backDays * DAY) continue;
         finished.push({
@@ -196,19 +204,28 @@ function predict(
   base: MatchBase,
   standingsList: [string, { gp: number; pf: number; pa: number }][],
   avgGoals: number,
+  clubElo: ClubRatings | null,
 ): Omit<UpcomingMatch, "soon" | "alerts"> {
   const standings = new Map(standingsList);
   const h = standings.get(e.home.id);
   const a = standings.get(e.away.id);
 
   if (league.kind === "soccer") {
-    const p = predictSoccer(
-      h && { gp: h.gp, gf: h.pf, ga: h.pa },
-      a && { gp: a.gp, gf: a.pf, ga: a.pa },
-      avgGoals,
-    );
+    // Primero Elo (más acertado). Si algún club tiene pocos partidos en el
+    // historial, usamos el modelo de la tabla como antes.
+    const elo = clubElo && predictClub(clubElo, league.espn, e.home.id, e.away.id);
+    const p =
+      elo ??
+      predictSoccer(
+        h && { gp: h.gp, gf: h.pf, ga: h.pa },
+        a && { gp: a.gp, gf: a.pf, ga: a.pa },
+        avgGoals,
+      );
     const [hp, dp, ap] = toPercents([p.home, p.draw, p.away]);
-    const xg = `Goles esperados ${p.xgHome.toFixed(1)} – ${p.xgAway.toFixed(1)} · Más de 2.5: ${Math.round(p.over25 * 100)}%`;
+    const source = elo
+      ? `Elo ${Math.round(clubElo!.ratings[e.home.id])} – ${Math.round(clubElo!.ratings[e.away.id])}`
+      : "Modelo de tabla";
+    const xg = `${source} · Goles esperados ${p.xgHome.toFixed(1)} – ${p.xgAway.toFixed(1)} · Más de 2.5: ${Math.round(p.over25 * 100)}%`;
     return {
       ...base,
       note: base.note ? `${base.note} · ${xg}` : xg,

@@ -42,3 +42,6 @@ next-env.d.ts
 
 # plantilla de variables (sin valores reales)
 !.env.example
+
+# resultados descargados para probar el modelo (se regeneran con scripts/fetch-history.mjs)
+scripts/history.json
