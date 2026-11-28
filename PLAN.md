@@ -42,7 +42,7 @@
 - En la PC local las variables van en `.env.local`, que **nunca** se sube a git.
 
 ### 1b. Layout ✅
-- Sidebar colapsable a la izquierda con Deportes → Ligas (Fútbol: Premier, La Liga, Champions, Liga MX, MLS; NBA; NHL; NFL), más accesos a Mundial 2026 y Tracker.
+- Sidebar colapsable a la izquierda con Deportes → Ligas (Fútbol: Premier, La Liga, Bundesliga, Serie A, Champions, Liga MX, MLS; NBA; NHL; NFL), más accesos a Mundial 2026 y Tracker.
 - Tabla de picks tipo Monday con estas columnas: Partido · Fecha · Local/Empate/Visita % · Recomendación · Confianza.
 - Colores de confianza: 🟢 Alta (≥65 %), 🟡 Media (50–64 %), 🔴 Baja (<50 %).
 - En celular el sidebar se vuelve un menú desplegable.

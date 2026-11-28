@@ -24,6 +24,8 @@ export const SPORTS: Sport[] = [
     leagues: [
       { id: "pl", name: "Premier League", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", kind: "soccer", espn: "soccer/eng.1" },
       { id: "ll", name: "La Liga", flag: "🇪🇸", kind: "soccer", espn: "soccer/esp.1" },
+      { id: "bl", name: "Bundesliga", flag: "🇩🇪", kind: "soccer", espn: "soccer/ger.1" },
+      { id: "sa", name: "Serie A", flag: "🇮🇹", kind: "soccer", espn: "soccer/ita.1" },
       { id: "ucl", name: "Champions League", flag: "🇪🇺", kind: "soccer", espn: "soccer/uefa.champions" },
       { id: "mx", name: "Liga MX", flag: "🇲🇽", kind: "soccer", espn: "soccer/mex.1" },
       { id: "mls", name: "MLS", flag: "🇺🇸", kind: "soccer", espn: "soccer/usa.1" },
