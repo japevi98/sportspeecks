@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Versión anterior (HTML/JS plano), solo como referencia:
+    "legacy/**",
   ]),
 ]);
 
