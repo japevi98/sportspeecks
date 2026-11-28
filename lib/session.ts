@@ -69,3 +69,9 @@ export async function verifySession() {
   if (!session) redirect("/login");
   return session;
 }
+
+/** Para server actions: true si la cookie de sesión es válida (sin redirigir). */
+export async function isLoggedIn() {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  return (await decrypt(token)) !== null;
+}

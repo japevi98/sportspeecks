@@ -66,6 +66,14 @@ function PickRow({ m }: { m: UpcomingMatch }) {
       <td className="sticky left-0 z-10 min-w-[210px] bg-inherit px-3 py-2">
         <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
         {m.note && <div className="text-xs text-muted">{m.note}</div>}
+        {m.alerts.map((a, i) => (
+          <div
+            key={i}
+            className={`mt-1 rounded px-1.5 py-0.5 text-xs font-semibold ${a.level === "alta" ? "bg-danger/15 text-danger" : "bg-warn/15 text-warn"}`}
+          >
+            ⚠️ {a.side === "home" ? m.home : m.away}: {a.text}
+          </div>
+        ))}
         {/* En celular, la confianza también se ve aquí sin tener que deslizar */}
         <div className="mt-1 flex items-center gap-1.5 text-xs text-muted md:hidden">
           <span className={`h-2 w-2 rounded-full ${conf.dot}`} />
@@ -83,7 +91,10 @@ function PickRow({ m }: { m: UpcomingMatch }) {
         </span>
       </td>
       {/* Celda llena de color, como los "status" de Monday */}
-      <td className={`w-28 px-3 py-2 text-center font-bold ${conf.cell}`}>{conf.label}</td>
+      <td className={`w-28 px-3 py-2 text-center font-bold ${conf.cell}`} title={m.alerts.length ? "Hay alertas de alineación o bajas: revisa antes de apostar" : undefined}>
+        {m.alerts.length > 0 && "⚠️ "}
+        {conf.label}
+      </td>
     </tr>
   );
 }

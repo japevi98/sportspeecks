@@ -19,7 +19,8 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 - ✅ Fase 2: datos reales de ESPN (sin API key) + modelos Poisson y log5, con caché
 - ✅ Fase 3: pestaña Mundial 2026 (Elo + Poisson, 104 partidos, precisión del modelo)
 - ✅ Extra: tracker de aciertos del modelo (`/aciertos`, Neon) con archivo por temporada
-- ⏳ **Siguiente: Fase 4**, tracker de apuestas + EV/Kelly con Neon
+- ✅ Alertas de alineación/bajas (`lib/alerts.ts`) y Fase 4: tracker de apuestas (`/tracker`, `lib/bets.ts`, `lib/odds.ts`)
+- ⏳ Siguiente: pulir el modelo (ajustar % por alineaciones cuando haya datos del tracker)
 - ✅ En producción desde el 28 nov 2026 (`main` = `nextjs`, fast-forward). Variables en Vercel: solo Production (las Sensitive no se pudieron poner en Preview)
 
 Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel es `main`.

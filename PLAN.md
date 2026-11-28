@@ -13,7 +13,8 @@
 | 2. Datos reales gratis | ✅ Hecha |
 | 3. FIFA World Cup 2026 | ✅ Hecha |
 | Extra. Tracker de aciertos del modelo | ✅ Hecho (falta crear Neon) |
-| 4. Tracker de apuestas + EV/Kelly | ⏳ Siguiente |
+| Extra. Alertas de alineación/bajas | ✅ Hecha |
+| 4. Tracker de apuestas + EV/Kelly | ✅ Hecha |
 
 ---
 
@@ -74,7 +75,13 @@ Plan original:
 - **Poisson:** la diferencia de Elo se convierte en goles esperados. De ahí salen la probabilidad 1X2, Over/Under 2.5, ambos anotan y los marcadores más probables.
 - Lista de partidos por fase, selector de partido y vista de detalle.
 
-## Fase 4: Tracker de apuestas + EV/Kelly
+## Fase 4: Tracker de apuestas + EV/Kelly ✅
+
+**Cómo quedó:** tablas `bets` y `settings` en Neon (`lib/bets.ts`), matemática en `lib/odds.ts`, página `/tracker` con calculadora en vivo (cliente), banca inicial editable, ¼ Kelly sugerido, historial con ✓/✗/∅, gráfica de banca e importación de `sp_bets`. Las apuestas 1X2 hechas desde la app se resuelven solas con los resultados del tracker de aciertos.
+
+**Alertas (`lib/alerts.ts`):** fútbol compara la alineación (~2 h antes) con titulares habituales de sus últimos 5 partidos; NBA/NHL/NFL avisan si un líder del equipo está lesionado o en duda. No cambian el %, solo avisan; se guardan en el tracker para medir si sirven.
+
+Plan original:
 
 - **Base de datos: Neon** (Postgres gratis, se conecta a Vercel). Supabase gratis pausa el proyecto tras 7 días sin uso; Neon solo "se duerme" y despierta solo.
 - Formulario donde capturo la cuota de Playdoit a mano, en formato decimal o americano (p. ej. `-150` / `+200`), con conversión automática.

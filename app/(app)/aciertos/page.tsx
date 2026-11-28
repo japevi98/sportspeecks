@@ -132,6 +132,7 @@ function CurrentTab({ seasons, recent }: { seasons: SeasonStats[]; recent: Await
                       {r.home} <span className="font-normal text-muted">vs</span> {r.away}
                     </div>
                     <div className="text-xs text-muted">{leagueName(r.leagueId)}</div>
+                    {r.alert && <div className="text-xs text-warn">⚠️ {r.alert}</div>}
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap text-muted">{fmtDate(r.kickoff)}</td>
                   <td className="px-3 py-2 text-center whitespace-nowrap">
@@ -189,6 +190,7 @@ function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: bo
             <th className="px-3 py-2 font-semibold">🟢 Alta</th>
             <th className="px-3 py-2 font-semibold">🟡 Media</th>
             <th className="px-3 py-2 font-semibold">🔴 Baja</th>
+            <th className="px-3 py-2 font-semibold">⚠️ Con alerta</th>
             <th className="px-3 py-2 font-semibold">Brier</th>
             <th className="px-3 py-2 font-semibold">Pendientes</th>
           </tr>
@@ -212,6 +214,10 @@ function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: bo
                   <span className="text-xs text-muted">({r.conf[c].hits}/{r.conf[c].total})</span>
                 </td>
               ))}
+              <td className="px-3 py-2 text-center tabular-nums">
+                {pct(r.alerted.hits, r.alerted.total)}{" "}
+                <span className="text-xs text-muted">({r.alerted.hits}/{r.alerted.total})</span>
+              </td>
               <td className="px-3 py-2 text-center tabular-nums">{r.brier === null ? "—" : r.brier.toFixed(3)}</td>
               <td className="px-3 py-2 text-center text-muted tabular-nums">{r.pending}</td>
             </tr>
@@ -251,6 +257,10 @@ function sum(rows: SeasonStats[]): Omit<Row, "key" | "name" | "season"> {
     pending: rows.reduce((a, r) => a + r.pending, 0),
     brier: brierWeight ? brierRows.reduce((a, r) => a + r.brier! * r.settled, 0) / brierWeight : null,
     conf: { alta: c("alta"), media: c("media"), baja: c("baja") },
+    alerted: {
+      hits: rows.reduce((a, r) => a + r.alerted.hits, 0),
+      total: rows.reduce((a, r) => a + r.alerted.total, 0),
+    },
   };
 }
 

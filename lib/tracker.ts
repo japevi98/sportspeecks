@@ -1,4 +1,5 @@
 import "server-only";
+import { autoSettleBets } from "./bets";
 import { ensureSchema, getSql, hasDb } from "./db";
 import { ALL_LEAGUES } from "./leagues";
 import { confidenceOf, getLeagueData } from "./picks";
@@ -16,12 +17,12 @@ const lastRun = new Map<string, number>();
 
 /** Guarda predicciones nuevas y resultados de una liga. Regresa cuántos tocó. */
 export async function recordLeague(leagueId: string, { force = false } = {}) {
-  if (!hasDb()) return { saved: 0, settled: 0 };
+  if (!hasDb()) return { saved: 0, settled: 0, betsSettled: 0 };
   const started = Date.now();
-  if (!force && started - (lastRun.get(leagueId) ?? 0) < MIN_GAP_MS) return { saved: 0, settled: 0 };
+  if (!force && started - (lastRun.get(leagueId) ?? 0) < MIN_GAP_MS) return { saved: 0, settled: 0, betsSettled: 0 };
   lastRun.set(leagueId, started);
   const data = await getLeagueData(leagueId);
-  if (!data.ok) return { saved: 0, settled: 0 };
+  if (!data.ok) return { saved: 0, settled: 0, betsSettled: 0 };
   await ensureSchema();
   const sql = getSql();
   const now = Date.now();
@@ -31,13 +32,13 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
   if (up.length > 0) {
     // unnest() convierte listas en filas: así guardamos todos en una sola consulta.
     await sql.query(
-      `INSERT INTO predictions (league_id, event_id, season, kickoff, home, away, hp, dp, ap, rec, confidence)
+      `INSERT INTO predictions (league_id, event_id, season, kickoff, home, away, hp, dp, ap, rec, confidence, alert)
        SELECT $1, * FROM unnest($2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::text[],
-                                $7::smallint[], $8::smallint[], $9::smallint[], $10::text[], $11::text[])
+                                $7::smallint[], $8::smallint[], $9::smallint[], $10::text[], $11::text[], $12::text[])
        ON CONFLICT (league_id, event_id) DO UPDATE SET
          season = EXCLUDED.season, kickoff = EXCLUDED.kickoff, home = EXCLUDED.home, away = EXCLUDED.away,
          hp = EXCLUDED.hp, dp = EXCLUDED.dp, ap = EXCLUDED.ap, rec = EXCLUDED.rec,
-         confidence = EXCLUDED.confidence, updated_at = now()
+         confidence = EXCLUDED.confidence, alert = EXCLUDED.alert, updated_at = now()
        -- una vez que el partido empezó, la predicción queda congelada
        WHERE predictions.result IS NULL AND predictions.kickoff > now()`,
       [
@@ -52,6 +53,11 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
         up.map((m) => m.ap),
         up.map((m) => m.rec),
         up.map((m) => confidenceOf(m)),
+        up.map((m) =>
+          m.alerts.length
+            ? m.alerts.map((a) => `[${a.level}] ${a.side === "home" ? m.home : m.away}: ${a.text}`).join(" | ")
+            : null,
+        ),
       ],
     );
   }
@@ -76,7 +82,10 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
     settled = rows.length;
   }
 
-  return { saved: up.length, settled };
+  // ── 3) Tus apuestas de esos partidos se resuelven solas ──
+  const betsSettled = await autoSettleBets(leagueId);
+
+  return { saved: up.length, settled, betsSettled };
 }
 
 /** Recorre todas las ligas (lo usa el cron diario). */
@@ -101,6 +110,8 @@ export type SeasonStats = {
   /** Error promedio de las probabilidades (0 = perfecto). null si aún no hay resultados */
   brier: number | null;
   conf: Record<"alta" | "media" | "baja", { hits: number; total: number }>;
+  /** Partidos que tenían alerta ⚠️ de alineación o bajas */
+  alerted: { hits: number; total: number };
   from: string;
   to: string;
 };
@@ -117,6 +128,7 @@ export type RecentPrediction = {
   ap: number;
   score: string;
   hit: boolean;
+  alert: string | null;
 };
 
 export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recent: RecentPrediction[] }> {
@@ -137,11 +149,13 @@ export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recen
         count(*) FILTER (WHERE hit AND confidence = 'media')::int                AS media_hits,
         count(*) FILTER (WHERE result IS NOT NULL AND confidence = 'baja')::int  AS baja_total,
         count(*) FILTER (WHERE hit AND confidence = 'baja')::int                 AS baja_hits,
+        count(*) FILTER (WHERE result IS NOT NULL AND alert IS NOT NULL)::int AS alert_total,
+        count(*) FILTER (WHERE hit AND alert IS NOT NULL)::int                  AS alert_hits,
         min(kickoff) AS first_game, max(kickoff) AS last_game
       FROM predictions
       GROUP BY league_id, season`,
     sql`
-      SELECT league_id, home, away, kickoff, rec, confidence, hp, dp, ap, home_score, away_score, hit
+      SELECT league_id, home, away, kickoff, rec, confidence, hp, dp, ap, home_score, away_score, hit, alert
       FROM predictions WHERE result IS NOT NULL
       ORDER BY kickoff DESC LIMIT 25`,
   ]);
@@ -158,6 +172,7 @@ export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recen
       media: { hits: Number(r.media_hits), total: Number(r.media_total) },
       baja: { hits: Number(r.baja_hits), total: Number(r.baja_total) },
     },
+    alerted: { hits: Number(r.alert_hits), total: Number(r.alert_total) },
     from: new Date(r.first_game as string).toISOString(),
     to: new Date(r.last_game as string).toISOString(),
   }));
@@ -174,6 +189,7 @@ export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recen
     ap: Number(r.ap),
     score: `${r.home_score} - ${r.away_score}`,
     hit: Boolean(r.hit),
+    alert: r.alert ? String(r.alert) : null,
   }));
 
   return { seasons, recent };

@@ -1,5 +1,6 @@
 import "server-only";
 import { cacheLife } from "next/cache";
+import { getMatchAlerts, type Alert } from "./alerts";
 import { getScoreboard, getStandings, type EspnEvent } from "./espn";
 import { getLeague, TIME_ZONE, type League } from "./leagues";
 import { leagueGoalAverage, predictSoccer, predictUs, toPercents } from "./model";
@@ -36,6 +37,8 @@ export type UpcomingMatch = MatchBase & {
   over25?: number;
   /** true si se juega en los próximos 3 días (lo que sale en "Todos los picks") */
   soon: boolean;
+  /** Avisos de rotación o bajas importantes (ver lib/alerts.ts) */
+  alerts: Alert[];
 };
 
 /** Partido en vivo o terminado. */
@@ -141,7 +144,7 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         if (t > now + w.aheadDays * DAY || t < now - DAY) continue;
         // ESPN marca como "pre" también los aplazados
         if (/postponed|canceled|cancelled/i.test(e.detail)) continue;
-        upcoming.push({ ...predict(league, e, base, standings, avgGoals), soon: t <= now + SOON_DAYS * DAY });
+        upcoming.push({ ...predict(league, e, base, standings, avgGoals), soon: t <= now + SOON_DAYS * DAY, alerts: [] });
       } else {
         if (e.state === "post" && t < now - w.backDays * DAY) continue;
         finished.push({
@@ -154,6 +157,21 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         });
       }
     }
+
+    // Alertas de alineación/bajas, todas en paralelo.
+    await Promise.all(
+      upcoming.map(async (m) => {
+        const e = events.get(m.id)!;
+        m.alerts = await getMatchAlerts({
+          kind: league.kind,
+          espnPath: league.espn,
+          eventId: m.id,
+          kickoff: m.kickoff,
+          homeId: e.home.id,
+          awayId: e.away.id,
+        });
+      }),
+    );
 
     cacheLife({ stale: 300, revalidate: 600, expire: 3600 }); // refresca cada ~10 min
     return { ok: true, upcoming, finished: finished.reverse(), updatedAt };
@@ -178,7 +196,7 @@ function predict(
   base: MatchBase,
   standingsList: [string, { gp: number; pf: number; pa: number }][],
   avgGoals: number,
-): Omit<UpcomingMatch, "soon"> {
+): Omit<UpcomingMatch, "soon" | "alerts"> {
   const standings = new Map(standingsList);
   const h = standings.get(e.home.id);
   const a = standings.get(e.away.id);
