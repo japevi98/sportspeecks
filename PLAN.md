@@ -10,8 +10,8 @@
 | 0. Preparación | ✅ Hecha (commit `a20721a`) |
 | 1a. Login en servidor | ✅ Hecha (commit `63d6833`) |
 | 1b. Layout tipo Monday | ✅ Hecha |
-| 2. Datos reales gratis | ⏳ Siguiente |
-| 3. FIFA World Cup 2026 | Pendiente |
+| 2. Datos reales gratis | ✅ Hecha |
+| 3. FIFA World Cup 2026 | ⏳ Siguiente |
 | 4. Tracker de apuestas + EV/Kelly | Pendiente |
 
 ---
@@ -47,7 +47,15 @@
 - En celular el sidebar se vuelve un menú desplegable.
 - Al principio usa los datos de ejemplo de `legacy/data.js` y en la Fase 2 se cambian por datos reales.
 
-## Fase 2: Datos reales gratis con caché
+## Fase 2: Datos reales gratis con caché ✅
+
+**Cómo quedó:** todo sale de los endpoints públicos de **ESPN** (sin API key). football-data.org ya no hizo falta porque ESPN trae también Premier, La Liga y Champions con sus tablas. Detalles:
+- `lib/espn.ts` lee partidos (por mes en fútbol, por día en NBA/NHL/NFL: ESPN ya no acepta rangos de fechas) y tablas.
+- `lib/model.ts`: Poisson para fútbol (goles esperados, 1X2, más de 2.5) y Pitágoras + log5 con ventaja de local para NBA/NHL/NFL.
+- `lib/picks.ts`: junta todo con `"use cache"` (partidos ~10 min, tablas ~1 h; si ESPN falla, reintenta en ~1 min).
+- Inicio = próximos 3 días; página de liga = 14 días (fútbol), 7 (NFL), 2 (NBA/NHL) + resultados recientes y en vivo.
+
+Plan original:
 
 - **football-data.org (plan gratis):** Premier, La Liga, Champions y más. Requiere una API key gratuita, que va en la variable `FOOTBALL_DATA_KEY`. El límite es de 10 peticiones por minuto.
 - **ESPN (endpoints públicos):** Liga MX y MLS (football-data no las tiene gratis), NBA, NHL y NFL. ⚠️ Son endpoints no oficiales y pueden cambiar sin aviso, así que el código los aísla para que, si fallan, la app siga funcionando.

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { SPORTS, getUpcoming } from "@/lib/picks";
+import { SPORTS } from "@/lib/leagues";
 
 type Props = {
   /** true = modo angosto (solo íconos), en computadora */
@@ -23,7 +23,7 @@ export function Sidebar({ collapsed, onNavigate }: Props) {
   return (
     <nav className="flex-1 overflow-y-auto px-2 py-3 text-sm">
       <NavLink href="/" icon="📋" active={pathname === "/"} labelClass={label} onClick={onNavigate}>
-        Todos los picks
+        Próximos 3 días
       </NavLink>
 
       <SectionTitle collapsed={collapsed}>Deportes</SectionTitle>
@@ -46,7 +46,6 @@ export function Sidebar({ collapsed, onNavigate }: Props) {
               <div className={collapsed ? "md:pl-0" : "pl-3"}>
                 {sport.leagues.map((league) => {
                   const href = `/liga/${league.id}`;
-                  const count = getUpcoming(league.id).length;
                   return (
                     <NavLink
                       key={league.id}
@@ -56,7 +55,6 @@ export function Sidebar({ collapsed, onNavigate }: Props) {
                       labelClass={label}
                       onClick={onNavigate}
                       title={league.name}
-                      badge={count}
                     >
                       {league.name}
                     </NavLink>
@@ -95,10 +93,9 @@ function NavLink(props: {
   labelClass: string;
   onClick: () => void;
   title?: string;
-  badge?: number;
   children: string;
 }) {
-  const { href, icon, active, labelClass, onClick, title, badge, children } = props;
+  const { href, icon, active, labelClass, onClick, title, children } = props;
   return (
     <Link
       href={href}
@@ -113,9 +110,6 @@ function NavLink(props: {
     >
       <span className="w-5 text-center text-base">{icon}</span>
       <span className={`flex-1 truncate ${labelClass}`}>{children}</span>
-      {badge !== undefined && badge > 0 && (
-        <span className={`rounded-full bg-card2 px-1.5 text-[11px] text-muted ${labelClass}`}>{badge}</span>
-      )}
     </Link>
   );
 }

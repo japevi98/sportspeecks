@@ -1,10 +1,10 @@
 import Link from "next/link";
+import type { League } from "@/lib/leagues";
 import {
   confidenceOf,
   recProbability,
   type Confidence,
   type FinishedMatch,
-  type League,
   type UpcomingMatch,
 } from "@/lib/picks";
 
@@ -30,7 +30,7 @@ export function PicksGroup({
     <section className="mb-8">
       <GroupTitle league={league} count={matches.length} link={showLeagueLink} />
       {matches.length === 0 ? (
-        <Empty>Sin partidos próximos por ahora. Llegarán con los datos reales (Fase 2).</Empty>
+        <Empty>No hay partidos en los próximos días.</Empty>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
           <table className="w-full min-w-[720px] border-collapse text-sm">
@@ -63,10 +63,8 @@ function PickRow({ m }: { m: UpcomingMatch }) {
   return (
     <tr className="border-t border-line bg-card hover:bg-card2">
       {/* "sticky": en celular, al deslizar la tabla a los lados, el nombre del partido se queda fijo */}
-      <td className="sticky left-0 z-10 bg-inherit px-3 py-2">
-        <div className="font-semibold">
-          {m.home} <span className="font-normal text-muted">vs</span> {m.away}
-        </div>
+      <td className="sticky left-0 z-10 min-w-[210px] bg-inherit px-3 py-2">
+        <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
         {m.note && <div className="text-xs text-muted">{m.note}</div>}
         {/* En celular, la confianza también se ve aquí sin tener que deslizar */}
         <div className="mt-1 flex items-center gap-1.5 text-xs text-muted md:hidden">
@@ -105,7 +103,7 @@ export function ResultsGroup({ matches }: { matches: FinishedMatch[] }) {
   if (matches.length === 0) return null;
   return (
     <section className="mb-8">
-      <h2 className="mb-2 text-base font-bold text-muted">Resultados recientes</h2>
+      <h2 className="mb-2 text-base font-bold text-muted">En vivo y resultados recientes</h2>
       <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-muted/60">
         <table className="w-full min-w-[480px] border-collapse text-sm">
           <thead>
@@ -119,13 +117,17 @@ export function ResultsGroup({ matches }: { matches: FinishedMatch[] }) {
             {matches.map((m) => (
               <tr key={m.id} className="border-t border-line bg-card">
                 <td className="px-3 py-2">
-                  <div className="font-semibold">
-                    {m.home} <span className="font-normal text-muted">vs</span> {m.away}
-                  </div>
+                  <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
                   {m.note && <div className="text-xs text-muted">{m.note}</div>}
                 </td>
-                <td className="px-3 py-2 text-muted">{m.date} · Final</td>
-                <td className="px-3 py-2 text-center font-bold tabular-nums">{m.score}</td>
+                <td className="px-3 py-2 whitespace-nowrap text-muted">
+                  {m.status === "live" ? (
+                    <span className="font-semibold text-danger">● En vivo · {m.detail}</span>
+                  ) : (
+                    <>{m.date} · Final</>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-center font-bold whitespace-nowrap tabular-nums">{m.score}</td>
               </tr>
             ))}
           </tbody>
@@ -178,4 +180,23 @@ function Th({ children, className = "text-center" }: { children: string; classNa
 
 export function Empty({ children }: { children: string }) {
   return <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted">{children}</p>;
+}
+
+function Teams(p: { home: string; away: string; homeLogo?: string; awayLogo?: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-1.5 font-semibold">
+      <Logo src={p.homeLogo} />
+      {p.home} <span className="font-normal text-muted">vs</span>
+      <Logo src={p.awayLogo} />
+      {p.away}
+    </div>
+  );
+}
+
+function Logo({ src }: { src?: string }) {
+  if (!src) return null;
+  // Escudo pequeño servido por ESPN. Usamos <img> normal (no next/image) para
+  // no gastar las optimizaciones de imagen del plan gratis de Vercel.
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={src} alt="" width={18} height={18} loading="lazy" className="h-[18px] w-[18px] object-contain" />;
 }

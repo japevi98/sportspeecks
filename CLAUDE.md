@@ -5,7 +5,7 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 
 ## Restricciones (obligatorias)
 
-- **Costo $0.** Nada de APIs ni servicios de pago; solo planes gratis (Vercel Hobby, football-data.org free, endpoints públicos de ESPN, Neon free).
+- **Costo $0.** Nada de APIs ni servicios de pago; solo planes gratis (Vercel Hobby, endpoints públicos de ESPN, Neon free).
 - **Soy principiante.** Explícame todo **paso a paso y en español**: qué hace cada cambio, por qué, y qué tengo que hacer yo (comandos exactos, clics en Vercel).
 - **Nunca hagas `git push` sin preguntarme.** Unir con `main` (producción) también se pregunta aparte.
 - Haz commits pequeños por fase y espera mi aprobación antes de empezar una fase nueva.
@@ -16,7 +16,8 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 - ✅ Fase 0: migración a Next.js
 - ✅ Fase 1a: login en servidor
 - ✅ Fase 1b: layout tipo Monday (sidebar colapsable, tabla de picks con colores de confianza)
-- ⏳ **Siguiente: Fase 2**, datos reales gratis con caché (football-data.org + ESPN)
+- ✅ Fase 2: datos reales de ESPN (sin API key) + modelos Poisson y log5, con caché
+- ⏳ **Siguiente: Fase 3**, pestaña Mundial 2026
 - Pendiente: que yo configure las variables de entorno en Vercel y apruebe el push de la rama `nextjs`
 
 Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel es `main`.
@@ -28,7 +29,7 @@ Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel e
 - `app/(app)/`: todo lo privado. Lo que lee la sesión va dentro de `<Suspense>` (lo exige Cache Components).
 - `app/(app)/_components/`: `app-shell` (encabezado + sidebar, cliente), `sidebar`, `picks-table`, `private` (re-verifica la sesión).
 - `app/(app)/liga/[id]/`: una página por liga (`generateStaticParams`). `mundial/` y `tracker/` son marcadores de las fases 3 y 4.
-- `lib/picks.ts`: datos de ejemplo de picks y reglas de confianza (Alta ≥65 %, Media 50–64 %, Baja <50 %). En la Fase 2 se cambian por datos reales.
+- `lib/leagues.ts`: ligas y su ruta en ESPN (lo usa también el sidebar). `lib/espn.ts`: lectura de ESPN. `lib/model.ts`: modelos. `lib/picks.ts`: arma los picks con `"use cache"` y reglas de confianza (Alta ≥65 %, Media 50–64 %, Baja <50 %).
 - `lib/session.ts`: sesión JWT (`jose`) en la cookie httpOnly `sp_session`, con `verifySession()`.
 - `proxy.ts`: el portero que manda a `/login` sin sesión válida (en Next 16 `middleware` se llama `proxy`).
 - `legacy/`: versión anterior en HTML/JS plano, solo como referencia. Se borra al terminar la migración.

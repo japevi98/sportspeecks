@@ -1,130 +1,207 @@
-// Datos de ejemplo de los picks (copiados de legacy/data.js).
-// En la Fase 2 este archivo se cambia por datos reales (football-data.org y ESPN),
-// pero la forma de los datos (los "tipos" de abajo) se mantiene igual,
-// así que la tabla y el sidebar no tendrán que cambiar.
+import "server-only";
+import { cacheLife } from "next/cache";
+import { getScoreboard, getStandings, type EspnEvent } from "./espn";
+import { getLeague, TIME_ZONE, type League } from "./leagues";
+import { leagueGoalAverage, predictSoccer, predictUs, toPercents } from "./model";
 
-export type League = { id: string; name: string; flag: string };
-export type Sport = { id: string; name: string; emoji: string; leagues: League[] };
+// Aquí se juntan los datos reales de ESPN con los modelos para armar los picks
+// que muestra la tabla.
 
 export type Recommendation = "Local" | "Empate" | "Visitante";
 
 type MatchBase = {
-  id: number;
+  id: string;
   home: string;
   away: string;
+  homeLogo?: string;
+  awayLogo?: string;
+  /** Fecha ya formateada en hora de CDMX, p. ej. "sáb 28 nov, 09:00" */
   date: string;
-  /** Texto extra, p. ej. "🏆 Gran Final" o "Serie 2-1 DET" */
+  /** Texto extra, p. ej. "Goles esperados 1.8 – 0.9" o "Cuartos de final" */
   note?: string;
 };
 
-/** Partido por jugarse: trae probabilidades (en %) y la recomendación del modelo. */
+/** Partido por jugarse: probabilidades (en %, suman 100) y recomendación. */
 export type UpcomingMatch = MatchBase & {
   status: "scheduled";
-  hp: number; // % de que gane el local
-  dp: number; // % de empate (0 en deportes sin empate, como la NBA)
-  ap: number; // % de que gane el visitante
+  hp: number; // % local
+  dp: number; // % empate (0 en NBA/NHL/NFL)
+  ap: number; // % visita
   rec: Recommendation;
+  /** % de más de 2.5 goles (solo fútbol) */
+  over25?: number;
+  /** true si se juega en los próximos 3 días (lo que sale en "Todos los picks") */
+  soon: boolean;
 };
 
-/** Partido terminado: solo trae el marcador. */
-export type FinishedMatch = MatchBase & { status: "final"; score: string };
+/** Partido en vivo o terminado. */
+export type FinishedMatch = MatchBase & { status: "final" | "live"; score: string; detail: string };
 
-export type Match = UpcomingMatch | FinishedMatch;
+export type LeagueData =
+  | { ok: true; upcoming: UpcomingMatch[]; finished: FinishedMatch[]; updatedAt: string }
+  | { ok: false; error: string; updatedAt: string };
 
-export const SPORTS: Sport[] = [
-  {
-    id: "soccer",
-    name: "Fútbol",
-    emoji: "⚽",
-    leagues: [
-      { id: "pl", name: "Premier League", flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿" },
-      { id: "ll", name: "La Liga", flag: "🇪🇸" },
-      { id: "ucl", name: "Champions League", flag: "🇪🇺" },
-      { id: "mx", name: "Liga MX", flag: "🇲🇽" },
-      { id: "mls", name: "MLS", flag: "🇺🇸" },
-    ],
-  },
-  { id: "basketball", name: "Basketball", emoji: "🏀", leagues: [{ id: "nba", name: "NBA", flag: "🏀" }] },
-  { id: "hockey", name: "Hockey", emoji: "🏒", leagues: [{ id: "nhl", name: "NHL", flag: "🏒" }] },
-  { id: "american", name: "Americano", emoji: "🏈", leagues: [{ id: "nfl", name: "NFL", flag: "🏈" }] },
-];
+// ── Ventanas de tiempo ────────────────────────────────
+// Fútbol juega pocas veces por semana: mostramos 14 días hacia adelante.
+// NBA/NHL juegan casi diario: hoy y mañana (si no, la tabla sería enorme).
+// La NFL juega una vez por semana: 7 días.
+function windowFor(league: League) {
+  if (league.kind === "soccer") return { aheadDays: 14, backDays: 7 };
+  if (league.espn === "football/nfl") return { aheadDays: 7, backDays: 4 };
+  return { aheadDays: 2, backDays: 2 };
+}
+const MAX_RESULTS = 12;
+const SOON_DAYS = 3;
+const DAY = 24 * 60 * 60 * 1000;
 
-// Atajos para escribir los datos de ejemplo sin repetir tanto texto.
-const up = (
-  id: number, home: string, away: string, date: string,
-  hp: number, dp: number, ap: number, rec: Recommendation, note?: string,
-): UpcomingMatch => ({ id, home, away, date, status: "scheduled", hp, dp, ap, rec, note });
-
-const fin = (id: number, home: string, away: string, date: string, score: string, note?: string): FinishedMatch => ({
-  id, home, away, date, status: "final", score, note,
+const dateFmt = new Intl.DateTimeFormat("es-MX", {
+  timeZone: TIME_ZONE,
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
 });
 
-export const MATCHES: Record<string, Match[]> = {
-  pl: [
-    up(1, "Man City", "Crystal Palace", "Mié 13:00 CST", 82, 12, 7, "Local"),
-    up(2, "Aston Villa", "Liverpool", "Vie 13:00 CST", 33, 25, 43, "Visitante"),
-    up(3, "Man United", "Nottm Forest", "Dom 05:30 CST", 60, 21, 19, "Local"),
-    up(4, "Brentford", "Crystal Palace", "Dom 08:00 CST", 54, 24, 22, "Local"),
-    up(5, "Everton", "Sunderland", "Dom 08:00 CST", 54, 25, 21, "Local"),
-    up(6, "Leeds", "Brighton", "Dom 08:00 CST", 30, 26, 44, "Visitante"),
-    up(7, "Wolves", "Fulham", "Dom 08:00 CST", 26, 25, 49, "Visitante"),
-    up(8, "Newcastle", "West Ham", "Dom 10:30 CST", 48, 24, 28, "Local"),
-    up(9, "Arsenal", "Burnley", "Lun 13:00 CST", 89, 8, 3, "Local"),
-    fin(10, "Liverpool", "Chelsea", "Sáb", "1-1"),
-    fin(11, "Man City", "Brentford", "Sáb", "3-0"),
-    fin(12, "West Ham", "Arsenal", "Dom", "0-1"),
-  ],
-  ll: [
-    up(20, "RC Celta", "Levante", "Mar 11:00 CST", 54, 25, 21, "Local"),
-    up(21, "Real Betis", "Elche", "Mar 12:00 CST", 60, 22, 18, "Local"),
-    up(22, "Osasuna", "Atlético Madrid", "Mar 13:30 CST", 39, 27, 34, "Local"),
-    up(23, "Espanyol", "Athletic Bilbao", "Mié 11:00 CST", 36, 29, 35, "Empate"),
-    up(24, "Villarreal", "Sevilla", "Mié 11:00 CST", 46, 28, 27, "Local"),
-    up(25, "Alavés", "Barcelona", "Mié 13:30 CST", 30, 25, 44, "Visitante"),
-    up(26, "Real Madrid", "Real Oviedo", "Jue 13:30 CST", 78, 14, 9, "Local"),
-    fin(27, "Barcelona", "Real Madrid", "Dom", "2-0"),
-    fin(28, "Athletic Bilbao", "Valencia", "Dom", "0-1"),
-    fin(29, "Atlético Madrid", "RC Celta", "Sáb", "0-1"),
-  ],
-  ucl: [
-    up(40, "PSG", "Arsenal", "30 May 10:00 CST", 43, 27, 30, "Local", "🏆 Gran Final"),
-    fin(41, "Arsenal", "Atlético Madrid", "5 May", "Arsenal pasa"),
-    fin(42, "Bayern", "PSG", "6 May", "PSG pasa"),
-  ],
-  mx: [
-    up(50, "Club América", "Chivas", "Próximamente", 45, 28, 27, "Local"),
-    up(51, "Cruz Azul", "Tigres UANL", "Próximamente", 40, 30, 30, "Empate"),
-  ],
-  mls: [
-    up(70, "Inter Miami", "Orlando City", "Próximamente", 76, 14, 11, "Local"),
-    up(71, "Real Salt Lake", "Portland Timbers", "Próximamente", 67, 18, 15, "Local"),
-  ],
-  nba: [
-    up(60, "Cleveland", "Detroit", "Hoy 18:00 CST", 59, 0, 41, "Local", "Serie 2-1 DET"),
-    up(61, "LA Lakers", "OKC Thunder", "Hoy 20:30 CST", 16, 0, 84, "Visitante", "Serie 3-0 OKC"),
-    up(62, "San Antonio", "Minnesota", "Mar 18:00 CST", 79, 0, 21, "Local", "Serie 2-2"),
-    fin(63, "OKC Thunder", "LA Lakers", "Sáb", "131-108", "OKC gana 3-0"),
-    fin(64, "San Antonio", "Minnesota", "Vie", "115-108"),
-  ],
-  nhl: [],
-  nfl: [],
-};
-
-// ── Ayudantes ──────────────────────────────────────────
-
-export const ALL_LEAGUES: League[] = SPORTS.flatMap((s) => s.leagues);
-
-export function getLeague(id: string) {
-  return ALL_LEAGUES.find((l) => l.id === id);
+/** "20261128" (día) en hora de CDMX */
+function dayKey(t: number) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(t)
+    .replaceAll("-", "");
 }
 
-export function getUpcoming(leagueId: string) {
-  return (MATCHES[leagueId] ?? []).filter((m): m is UpcomingMatch => m.status === "scheduled");
+/** Qué fechas pedirle a ESPN (por mes en fútbol, por día en NBA/NHL/NFL). */
+function datesToFetch(league: League, now: number) {
+  const w = windowFor(league);
+  const keys = new Set<string>();
+  if (league.kind === "soccer") {
+    for (const t of [now - w.backDays * DAY, now, now + w.aheadDays * DAY]) keys.add(dayKey(t).slice(0, 6));
+  } else {
+    for (let d = -w.backDays; d <= w.aheadDays; d++) keys.add(dayKey(now + d * DAY));
+  }
+  return [...keys];
 }
 
-export function getFinished(leagueId: string) {
-  return (MATCHES[leagueId] ?? []).filter((m): m is FinishedMatch => m.status === "final");
+/**
+ * Picks de una liga. "use cache" guarda el resultado en la caché de Next.js:
+ * en vez de pedirle todo a ESPN en cada visita, se reutiliza por ~10 minutos.
+ */
+export async function getLeagueData(leagueId: string): Promise<LeagueData> {
+  "use cache";
+  const league = getLeague(leagueId);
+  const now = Date.now();
+  const updatedAt = new Date(now).toISOString();
+  if (!league) {
+    cacheLife("hours");
+    return { ok: false, error: "Liga desconocida", updatedAt };
+  }
+
+  try {
+    const [standings, ...boards] = await Promise.all([
+      getCachedStandings(league.espn),
+      ...datesToFetch(league, now).map((d) => getScoreboard(league.espn, d)),
+    ]);
+
+    // Juntamos todo y quitamos repetidos (un partido puede salir en dos días).
+    const events = new Map<string, EspnEvent>();
+    for (const e of boards.flat()) events.set(e.id, e);
+
+    const w = windowFor(league);
+    const all = [...events.values()].sort((a, b) => a.date.localeCompare(b.date));
+    const avgGoals = leagueGoalAverage(standings.map(([, s]) => ({ gp: s.gp, gf: s.pf, ga: s.pa })));
+
+    const upcoming: UpcomingMatch[] = [];
+    const finished: FinishedMatch[] = [];
+
+    for (const e of all) {
+      const t = Date.parse(e.date);
+      const base: MatchBase = {
+        id: e.id,
+        home: e.home.short,
+        away: e.away.short,
+        homeLogo: e.home.logo,
+        awayLogo: e.away.logo,
+        date: dateFmt.format(t),
+        note: e.note,
+      };
+
+      if (e.state === "pre") {
+        if (t > now + w.aheadDays * DAY || t < now - DAY) continue;
+        // ESPN marca como "pre" también los aplazados
+        if (/postponed|canceled|cancelled/i.test(e.detail)) continue;
+        upcoming.push({ ...predict(league, e, base, standings, avgGoals), soon: t <= now + SOON_DAYS * DAY });
+      } else {
+        if (e.state === "post" && t < now - w.backDays * DAY) continue;
+        finished.push({
+          ...base,
+          status: e.state === "in" ? "live" : "final",
+          score: `${e.home.score ?? "-"} - ${e.away.score ?? "-"}`,
+          detail: e.detail,
+        });
+      }
+    }
+
+    cacheLife({ stale: 300, revalidate: 600, expire: 3600 }); // refresca cada ~10 min
+    return { ok: true, upcoming, finished: finished.reverse().slice(0, MAX_RESULTS), updatedAt };
+  } catch (err) {
+    console.error(`[picks] ${league.id}:`, err);
+    cacheLife({ stale: 30, revalidate: 60, expire: 120 }); // si falló, reintenta pronto
+    return { ok: false, error: "No se pudieron cargar los datos de ESPN en este momento.", updatedAt };
+  }
 }
+
+/** La tabla de posiciones cambia poco: se guarda ~1 hora. */
+async function getCachedStandings(espnPath: string) {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 3600, expire: 86400 });
+  // Un Map no se puede guardar en caché tal cual, así que lo pasamos a lista.
+  return [...(await getStandings(espnPath)).entries()];
+}
+
+function predict(
+  league: League,
+  e: EspnEvent,
+  base: MatchBase,
+  standingsList: [string, { gp: number; pf: number; pa: number }][],
+  avgGoals: number,
+): Omit<UpcomingMatch, "soon"> {
+  const standings = new Map(standingsList);
+  const h = standings.get(e.home.id);
+  const a = standings.get(e.away.id);
+
+  if (league.kind === "soccer") {
+    const p = predictSoccer(
+      h && { gp: h.gp, gf: h.pf, ga: h.pa },
+      a && { gp: a.gp, gf: a.pf, ga: a.pa },
+      avgGoals,
+    );
+    const [hp, dp, ap] = toPercents([p.home, p.draw, p.away]);
+    const xg = `Goles esperados ${p.xgHome.toFixed(1)} – ${p.xgAway.toFixed(1)} · Más de 2.5: ${Math.round(p.over25 * 100)}%`;
+    return {
+      ...base,
+      note: base.note ? `${base.note} · ${xg}` : xg,
+      status: "scheduled",
+      hp,
+      dp,
+      ap,
+      rec: pickRec(hp, dp, ap),
+      over25: Math.round(p.over25 * 100),
+    };
+  }
+
+  const pHome = predictUs(league.espn, h, a);
+  const [hp, ap] = toPercents([pHome, 1 - pHome]);
+  return { ...base, status: "scheduled", hp, dp: 0, ap, rec: pickRec(hp, 0, ap) };
+}
+
+function pickRec(hp: number, dp: number, ap: number): Recommendation {
+  if (hp >= dp && hp >= ap) return "Local";
+  if (ap >= dp) return "Visitante";
+  return "Empate";
+}
+
+// ── Confianza ─────────────────────────────────────────
 
 /** Probabilidad (en %) de la opción que recomienda el modelo. */
 export function recProbability(m: UpcomingMatch) {
@@ -135,10 +212,7 @@ export function recProbability(m: UpcomingMatch) {
 
 export type Confidence = "alta" | "media" | "baja";
 
-/**
- * Confianza según la probabilidad de la recomendación (reglas del PLAN.md):
- * Alta ≥ 65 %, Media 50–64 %, Baja < 50 %.
- */
+/** Alta ≥ 65 %, Media 50–64 %, Baja < 50 % (reglas del PLAN.md). */
 export function confidenceOf(m: UpcomingMatch): Confidence {
   const p = recProbability(m);
   if (p >= 65) return "alta";

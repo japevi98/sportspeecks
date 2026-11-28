@@ -11,3 +11,5 @@ export function PageHeader({ title, subtitle, children }: { title: ReactNode; su
     </div>
   );
 }
+
+export const SOURCE_NOTE = "Datos reales de ESPN · se actualizan cada ~10 min · hora de CDMX";

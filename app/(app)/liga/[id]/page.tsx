@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
-import { ALL_LEAGUES, getFinished, getLeague, getUpcoming } from "@/lib/picks";
-import { ConfidenceLegend, PicksGroup, ResultsGroup } from "../../_components/picks-table";
-import { PageHeader } from "../../_components/page-header";
+import { ALL_LEAGUES, getLeague } from "@/lib/leagues";
+import { ConfidenceLegend } from "../../_components/picks-table";
+import { LeagueSection } from "../../_components/league-section";
+import { PageHeader, SOURCE_NOTE } from "../../_components/page-header";
 import { LoadingTable, Private } from "../../_components/private";
 
 // Una página por liga: /liga/pl, /liga/ll, /liga/nba, etc.
@@ -38,12 +39,13 @@ async function LeagueContent({ params }: { params: PageProps<"/liga/[id]">["para
 
   return (
     <>
-      <PageHeader title={`${league.flag} ${league.name}`} subtitle="Datos de ejemplo · los reales llegan en la Fase 2">
+      <PageHeader title={`${league.flag} ${league.name}`} subtitle={SOURCE_NOTE}>
         <ConfidenceLegend />
       </PageHeader>
       <Private>
-        <PicksGroup league={league} matches={getUpcoming(id)} />
-        <ResultsGroup matches={getFinished(id)} />
+        <Suspense fallback={<LoadingTable />}>
+          <LeagueSection league={league} showResults />
+        </Suspense>
       </Private>
     </>
   );
