@@ -22,7 +22,8 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 - ✅ Alertas de alineación/bajas (`lib/alerts.ts`) y Fase 4: tracker de apuestas (`/tracker`, `lib/bets.ts`, `lib/odds.ts`)
 - ✅ Mejora 1: Elo de clubes para fútbol (`lib/club-elo.ts`), probado con `scripts/backtest-elo.mjs`
 - ✅ Mejora 2: corrección de empates (Dixon-Coles) en el Elo de clubes
-- ⏳ Siguiente: Elo para NBA/NHL/NFL, luego cuotas con The Odds API (plan gratis)
+- ✅ Mejora 3: Elo para NBA/NHL/NFL (`lib/us-elo.ts`, calendario por equipo de ESPN), probado con `scripts/backtest-us.mjs`
+- ⏳ Siguiente: cuotas con The Odds API (plan gratis)
 - ✅ En producción desde el 28 nov 2026 (`main` = `nextjs`, fast-forward). Variables en Vercel: solo Production (las Sensitive no se pudieron poner en Preview)
 
 Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel es `main`.
@@ -34,7 +35,7 @@ Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel e
 - `app/(app)/`: todo lo privado. Lo que lee la sesión va dentro de `<Suspense>` (lo exige Cache Components).
 - `app/(app)/_components/`: `app-shell` (encabezado + sidebar, cliente), `sidebar`, `picks-table`, `private` (re-verifica la sesión).
 - `app/(app)/liga/[id]/`: una página por liga (`generateStaticParams`). `mundial/` usa `?fase=` y `?partido=` en la URL. `tracker/` es el tracker de apuestas (Fase 4). `aciertos/` es el tracker de aciertos del modelo.
-- `lib/leagues.ts`: ligas y su ruta en ESPN (lo usa también el sidebar). `lib/espn.ts`: lectura de ESPN. `lib/model.ts`: modelos. `lib/picks.ts`: arma los picks con `"use cache"` y reglas de confianza (Alta ≥65 %, Media 50–64 %, Baja <50 %). `lib/elo.ts` + `lib/worldcup.ts`: Mundial (dataset martj42 en GitHub). `lib/club-elo.ts`: Elo de clubes con resultados de ESPN desde jul 2022 (meses pasados en caché `use cache: remote`); el fútbol usa Elo y cae al modelo de la tabla si un club tiene menos de 8 partidos. `scripts/fetch-history.mjs` + `scripts/backtest-elo.mjs` miden el modelo con partidos pasados (`scripts/history.json` no se sube).
+- `lib/leagues.ts`: ligas y su ruta en ESPN (lo usa también el sidebar). `lib/espn.ts`: lectura de ESPN. `lib/model.ts`: modelos. `lib/picks.ts`: arma los picks con `"use cache"` y reglas de confianza (Alta ≥65 %, Media 50–64 %, Baja <50 %). `lib/elo.ts` + `lib/worldcup.ts`: Mundial (dataset martj42 en GitHub). `lib/club-elo.ts`: Elo de clubes con resultados de ESPN desde jul 2022 (meses pasados en caché `use cache: remote`); el fútbol usa Elo y cae al modelo de la tabla si un club tiene menos de 8 partidos. `scripts/fetch-history.mjs` + `scripts/backtest-elo.mjs` miden el modelo con partidos pasados (`scripts/history.json` no se sube). `lib/us-elo.ts` hace lo mismo para NBA/NHL/NFL (prueba: `scripts/fetch-history-us.mjs` + `scripts/backtest-us.mjs`; ESPN a veces bloquea el fetch de Node en la PC local, por eso ese script usa curl).
 - `lib/session.ts`: sesión JWT (`jose`) en la cookie httpOnly `sp_session`, con `verifySession()`.
 - `proxy.ts`: el portero que manda a `/login` sin sesión válida (en Next 16 `middleware` se llama `proxy`).
 - `lib/db.ts` (Neon, crea la tabla `predictions` sola) y `lib/tracker.ts`: guarda la predicción antes del partido (se congela al empezar) y la califica al terminar. Se llama con `after()` al ver picks y con el cron diario `app/api/cron/track` (vercel.json, 10:00 UTC, y cada 30 min con GitHub Actions en `.github/workflows/tracker.yml`, que usa el secret `CRON_SECRET` y la variable `APP_URL` de GitHub; protegido con `CRON_SECRET`; `proxy.ts` excluye `/api/cron`). La temporada actual de cada liga es la más reciente; las anteriores van a la pestaña Archivo.

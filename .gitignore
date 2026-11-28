@@ -45,3 +45,4 @@ next-env.d.ts
 
 # resultados descargados para probar el modelo (se regeneran con scripts/fetch-history.mjs)
 scripts/history.json
+scripts/history-us.json
