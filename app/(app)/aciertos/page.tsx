@@ -1,0 +1,297 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Suspense } from "react";
+import { hasDb } from "@/lib/db";
+import { getLeague, SPORTS, TIME_ZONE } from "@/lib/leagues";
+import { getTrackerStats, type SeasonStats } from "@/lib/tracker";
+import { PageHeader } from "../_components/page-header";
+import { Empty } from "../_components/picks-table";
+import { LoadingTable, Private } from "../_components/private";
+
+export const metadata: Metadata = { title: "Aciertos del modelo · Sports Peecks" };
+
+// Tracker de aciertos del modelo.
+// Pestaña "Temporada actual": la temporada más reciente de cada liga.
+// Pestaña "Archivo": cuando una liga empieza temporada nueva, la anterior se
+// mueve aquí sola, para no mezclar datos viejos con los nuevos.
+export default function AciertosPage({ searchParams }: PageProps<"/aciertos">) {
+  return (
+    <div className="mx-auto max-w-6xl p-4 md:p-6">
+      <PageHeader
+        title="🎯 Aciertos del modelo"
+        subtitle="Solo cuenta predicciones guardadas antes de cada partido, desde que se activó el tracker"
+      />
+      <Suspense fallback={<LoadingTable />}>
+        <Private>
+          <Content searchParams={searchParams} />
+        </Private>
+      </Suspense>
+    </div>
+  );
+}
+
+async function Content({ searchParams }: { searchParams: PageProps<"/aciertos">["searchParams"] }) {
+  if (!hasDb()) return <SetupHelp />;
+
+  const params = await searchParams;
+  const tab = params.tab === "archivo" ? "archivo" : "actual";
+
+  let stats: Awaited<ReturnType<typeof getTrackerStats>>;
+  try {
+    stats = await getTrackerStats();
+  } catch (err) {
+    console.error("[aciertos]", err);
+    return <Empty>⚠️ No se pudo conectar con la base de datos. Revisa DATABASE_URL e intenta de nuevo.</Empty>;
+  }
+
+  // La temporada "actual" de cada liga es la más reciente que tenga datos.
+  // ("2026-27" > "2025-26", y en Liga MX "Clausura" > "Apertura" del mismo año.)
+  const latest = new Map<string, string>();
+  for (const s of stats.seasons) {
+    const cur = latest.get(s.leagueId);
+    if (!cur || s.season > cur) latest.set(s.leagueId, s.season);
+  }
+  const current = stats.seasons.filter((s) => latest.get(s.leagueId) === s.season);
+  const archived = stats.seasons.filter((s) => latest.get(s.leagueId) !== s.season);
+
+  return (
+    <>
+      <nav className="mb-6 flex gap-2">
+        <TabLink href="/aciertos" active={tab === "actual"}>
+          Temporada actual
+        </TabLink>
+        <TabLink href="/aciertos?tab=archivo" active={tab === "archivo"}>
+          {`Archivo (${new Set(archived.map((s) => s.season)).size})`}
+        </TabLink>
+      </nav>
+
+      {tab === "actual" ? (
+        <CurrentTab seasons={current} recent={stats.recent} />
+      ) : (
+        <ArchiveTab seasons={archived} />
+      )}
+    </>
+  );
+}
+
+function CurrentTab({ seasons, recent }: { seasons: SeasonStats[]; recent: Awaited<ReturnType<typeof getTrackerStats>>["recent"] }) {
+  if (seasons.length === 0) {
+    return (
+      <Empty>
+        Todavía no hay predicciones guardadas. Se guardan solas cada vez que abres los picks y una vez al día con el
+        cron de Vercel. Los aciertos aparecen cuando terminan los partidos.
+      </Empty>
+    );
+  }
+
+  const total = sum(seasons);
+  return (
+    <>
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Aciertos" value={pct(total.hits, total.settled)} detail={`${total.hits} de ${total.settled} partidos`} />
+        <Stat
+          label="Confianza Alta"
+          value={pct(total.conf.alta.hits, total.conf.alta.total)}
+          detail={`${total.conf.alta.hits} de ${total.conf.alta.total}`}
+        />
+        <Stat label="Brier (menos es mejor)" value={total.brier === null ? "—" : total.brier.toFixed(3)} detail="Error de las probabilidades" />
+        <Stat label="Pendientes" value={String(total.pending)} detail="Partidos por jugarse" />
+      </div>
+
+      <h2 className="mb-2 text-base font-bold text-brand">Por deporte</h2>
+      <StatsTable
+        rows={SPORTS.map((sport) => {
+          const rows = seasons.filter((s) => sport.leagues.some((l) => l.id === s.leagueId));
+          return rows.length ? { key: sport.id, name: `${sport.emoji} ${sport.name}`, season: "", ...sum(rows) } : null;
+        }).filter((r) => r !== null)}
+      />
+
+      <h2 className="mt-8 mb-2 text-base font-bold text-brand">Por liga</h2>
+      <StatsTable rows={sortByLeague(seasons).map((s) => ({ key: s.leagueId, name: leagueName(s.leagueId), ...s }))} showSeason />
+
+      <h2 className="mt-8 mb-2 text-base font-bold text-muted">Últimas predicciones calificadas</h2>
+      {recent.length === 0 ? (
+        <Empty>Aún no termina ningún partido con predicción guardada.</Empty>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-line">
+          <table className="w-full min-w-[620px] border-collapse text-sm">
+            <thead>
+              <tr className="bg-card2 text-xs text-muted">
+                <th className="px-3 py-2 text-left font-semibold">Partido</th>
+                <th className="px-3 py-2 text-left font-semibold">Fecha</th>
+                <th className="px-3 py-2 font-semibold">Pick del modelo</th>
+                <th className="px-3 py-2 font-semibold">Resultado</th>
+                <th className="px-3 py-2 font-semibold">¿Acertó?</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recent.map((r) => (
+                <tr key={`${r.leagueId}-${r.kickoff}-${r.home}`} className="border-t border-line bg-card">
+                  <td className="px-3 py-2">
+                    <div className="font-semibold">
+                      {r.home} <span className="font-normal text-muted">vs</span> {r.away}
+                    </div>
+                    <div className="text-xs text-muted">{leagueName(r.leagueId)}</div>
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap text-muted">{fmtDate(r.kickoff)}</td>
+                  <td className="px-3 py-2 text-center whitespace-nowrap">
+                    {r.rec} · {r.rec === "Local" ? r.hp : r.rec === "Empate" ? r.dp : r.ap}%{" "}
+                    <span className="text-xs text-muted">({r.confidence})</span>
+                  </td>
+                  <td className="px-3 py-2 text-center font-bold tabular-nums">{r.score}</td>
+                  <td className={`w-24 px-3 py-2 text-center font-bold ${r.hit ? "bg-brand text-black" : "bg-danger text-white"}`}>
+                    {r.hit ? "✓ Sí" : "✗ No"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ArchiveTab({ seasons }: { seasons: SeasonStats[] }) {
+  if (seasons.length === 0) {
+    return (
+      <Empty>
+        Aquí aparecerán las temporadas terminadas. Cuando una liga empiece temporada nueva, la anterior se mueve a
+        esta pestaña sola.
+      </Empty>
+    );
+  }
+  const labels = [...new Set(seasons.map((s) => s.season))].sort().reverse();
+  return labels.map((label) => {
+    const rows = sortByLeague(seasons.filter((s) => s.season === label));
+    return (
+      <section key={label} className="mb-8">
+        <h2 className="mb-2 text-base font-bold text-brand">Temporada {label}</h2>
+        <StatsTable rows={rows.map((s) => ({ key: s.leagueId, name: leagueName(s.leagueId), ...s }))} />
+      </section>
+    );
+  });
+}
+
+// ── Tabla de estadísticas (sirve para deportes y ligas) ──
+
+type Row = Omit<SeasonStats, "leagueId" | "from" | "to"> & { key: string; name: string };
+
+function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: boolean }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
+      <table className="w-full min-w-[720px] border-collapse text-sm">
+        <thead>
+          <tr className="bg-card2 text-xs text-muted">
+            <th className="px-3 py-2 text-left font-semibold">Nombre</th>
+            {showSeason && <th className="px-3 py-2 text-left font-semibold">Temporada</th>}
+            <th className="px-3 py-2 font-semibold">Aciertos</th>
+            <th className="px-3 py-2 font-semibold">🟢 Alta</th>
+            <th className="px-3 py-2 font-semibold">🟡 Media</th>
+            <th className="px-3 py-2 font-semibold">🔴 Baja</th>
+            <th className="px-3 py-2 font-semibold">Brier</th>
+            <th className="px-3 py-2 font-semibold">Pendientes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className="border-t border-line bg-card">
+              <td className="px-3 py-2 font-semibold">{r.name}</td>
+              {showSeason && <td className="px-3 py-2 text-muted">{r.season}</td>}
+              <td className="px-3 py-2">
+                <div className="text-center font-bold tabular-nums">
+                  {pct(r.hits, r.settled)} <span className="text-xs font-normal text-muted">({r.hits}/{r.settled})</span>
+                </div>
+                <div className="mx-auto mt-1 h-1 w-20 overflow-hidden rounded-full bg-card2">
+                  <div className="h-full bg-brand" style={{ width: `${r.settled ? (r.hits / r.settled) * 100 : 0}%` }} />
+                </div>
+              </td>
+              {(["alta", "media", "baja"] as const).map((c) => (
+                <td key={c} className="px-3 py-2 text-center tabular-nums">
+                  {pct(r.conf[c].hits, r.conf[c].total)}{" "}
+                  <span className="text-xs text-muted">({r.conf[c].hits}/{r.conf[c].total})</span>
+                </td>
+              ))}
+              <td className="px-3 py-2 text-center tabular-nums">{r.brier === null ? "—" : r.brier.toFixed(3)}</td>
+              <td className="px-3 py-2 text-center text-muted tabular-nums">{r.pending}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SetupHelp() {
+  return (
+    <div className="rounded-lg border border-warn/50 bg-card p-4 text-sm">
+      <p className="mb-2 font-bold text-warn">Falta conectar la base de datos</p>
+      <p className="text-muted">
+        Para guardar las predicciones hace falta una base de datos gratis de Neon. Pon su dirección en la variable{" "}
+        <code className="text-text">DATABASE_URL</code> (en <code className="text-text">.env.local</code> y en Vercel) y
+        reinicia la app.
+      </p>
+    </div>
+  );
+}
+
+// ── Ayudantes ──
+
+function sum(rows: SeasonStats[]): Omit<Row, "key" | "name" | "season"> {
+  const settled = rows.reduce((a, r) => a + r.settled, 0);
+  const brierRows = rows.filter((r) => r.brier !== null);
+  const brierWeight = brierRows.reduce((a, r) => a + r.settled, 0);
+  const c = (k: "alta" | "media" | "baja") => ({
+    hits: rows.reduce((a, r) => a + r.conf[k].hits, 0),
+    total: rows.reduce((a, r) => a + r.conf[k].total, 0),
+  });
+  return {
+    settled,
+    hits: rows.reduce((a, r) => a + r.hits, 0),
+    pending: rows.reduce((a, r) => a + r.pending, 0),
+    brier: brierWeight ? brierRows.reduce((a, r) => a + r.brier! * r.settled, 0) / brierWeight : null,
+    conf: { alta: c("alta"), media: c("media"), baja: c("baja") },
+  };
+}
+
+const LEAGUE_ORDER = SPORTS.flatMap((s) => s.leagues.map((l) => l.id));
+function sortByLeague(rows: SeasonStats[]) {
+  return [...rows].sort((a, b) => LEAGUE_ORDER.indexOf(a.leagueId) - LEAGUE_ORDER.indexOf(b.leagueId));
+}
+
+function leagueName(id: string) {
+  const l = getLeague(id);
+  return l ? `${l.flag} ${l.name}` : id;
+}
+
+function pct(a: number, b: number) {
+  return b ? `${Math.round((a / b) * 100)}%` : "—";
+}
+
+const dateFmt = new Intl.DateTimeFormat("es-MX", { timeZone: TIME_ZONE, day: "numeric", month: "short" });
+function fmtDate(iso: string) {
+  return dateFmt.format(new Date(iso));
+}
+
+function Stat({ label, value, detail }: { label: string; value: string; detail: string }) {
+  return (
+    <div className="rounded-lg border border-line bg-card p-3">
+      <div className="text-xs text-muted">{label}</div>
+      <div className="text-xl font-extrabold">{value}</div>
+      <div className="text-xs text-muted">{detail}</div>
+    </div>
+  );
+}
+
+function TabLink({ href, active, children }: { href: string; active: boolean; children: string }) {
+  return (
+    <Link
+      href={href}
+      className={`rounded-full border px-3 py-1 text-sm ${
+        active ? "border-brand bg-brand/15 font-semibold text-brand" : "border-line hover:bg-card2"
+      }`}
+    >
+      {children}
+    </Link>
+  );
+}

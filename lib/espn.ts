@@ -22,6 +22,8 @@ export type EspnEvent = {
   away: EspnTeam;
   /** Nota extra de ESPN, p. ej. "Quarterfinal - Leg 1" */
   note?: string;
+  /** Temporada, p. ej. "2026-27", "2026" o "2026-27 Apertura" (Liga MX) */
+  season: string;
 };
 
 /** Estadísticas de tabla de un equipo: partidos jugados, a favor y en contra. */
@@ -56,6 +58,7 @@ function parseTeam(c: Obj): EspnTeam {
  */
 export async function getScoreboard(espnPath: string, dates: string): Promise<EspnEvent[]> {
   const data = obj(await getJson(`${BASE}/site/v2/sports/${espnPath}/scoreboard?dates=${dates}&limit=500`));
+  const seasonInfo = obj(obj(arr(data.leagues)[0]).season);
   const events: EspnEvent[] = [];
   for (const raw of arr(data.events)) {
     const e = obj(raw);
@@ -75,9 +78,22 @@ export async function getScoreboard(espnPath: string, dates: string): Promise<Es
       home: parseTeam(home),
       away: parseTeam(away),
       note,
+      season: seasonLabel(str(seasonInfo.displayName), str(seasonInfo.year), str(obj(e.season).slug)),
     });
   }
   return events;
+}
+
+/**
+ * Etiqueta corta de temporada. ESPN da textos como "2026-27 English Premier League"
+ * o "2026"; nos quedamos con el año. En Liga MX hay dos torneos por año, así que
+ * agregamos Apertura o Clausura.
+ */
+function seasonLabel(displayName: string, year: string, slug: string) {
+  const base = displayName.match(/^\d{4}(-\d{2})?/)?.[0] ?? (year || "?");
+  if (/apertura/i.test(slug)) return `${base} Apertura`;
+  if (/clausura/i.test(slug)) return `${base} Clausura`;
+  return base;
 }
 
 /** Tabla de posiciones: un mapa de id de equipo → estadísticas. */

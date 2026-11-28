@@ -18,7 +18,8 @@ export default async function proxy(req: NextRequest) {
   return NextResponse.next();
 }
 
-// No revisamos archivos internos de Next.js ni el ícono.
+// No revisamos archivos internos de Next.js, el ícono, ni el cron diario
+// (/api/cron se protege solo, con la clave CRON_SECRET).
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/cron).*)"],
 };

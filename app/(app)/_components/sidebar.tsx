@@ -70,8 +70,11 @@ export function Sidebar({ collapsed, onNavigate }: Props) {
       <NavLink href="/mundial" icon="🏆" active={pathname === "/mundial"} labelClass={label} onClick={onNavigate}>
         Mundial 2026
       </NavLink>
+      <NavLink href="/aciertos" icon="🎯" active={pathname === "/aciertos"} labelClass={label} onClick={onNavigate}>
+        Aciertos del modelo
+      </NavLink>
       <NavLink href="/tracker" icon="📒" active={pathname === "/tracker"} labelClass={label} onClick={onNavigate}>
-        Tracker
+        Tracker de apuestas
       </NavLink>
     </nav>
   );

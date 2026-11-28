@@ -1,5 +1,7 @@
+import { after } from "next/server";
 import type { League } from "@/lib/leagues";
 import { getLeagueData } from "@/lib/picks";
+import { recordLeague } from "@/lib/tracker";
 import { Empty, PicksGroup, ResultsGroup } from "./picks-table";
 
 // Descarga (o toma de la caché) los datos de una liga y dibuja sus tablas.
@@ -14,6 +16,12 @@ export async function LeagueSection({
   hideIfEmpty?: boolean;
 }) {
   const data = await getLeagueData(league.id);
+
+  // Después de mandarte la página, guarda las predicciones y resultados de
+  // esta liga en el tracker de aciertos (no hace esperar a la página).
+  after(() =>
+    recordLeague(league.id).catch((err) => console.error(`[tracker] ${league.id}:`, err)),
+  );
 
   if (!data.ok) {
     return (

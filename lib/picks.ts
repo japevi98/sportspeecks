@@ -19,6 +19,10 @@ type MatchBase = {
   date: string;
   /** Texto extra, p. ej. "Goles esperados 1.8 – 0.9" o "Cuartos de final" */
   note?: string;
+  /** Fecha y hora exacta (ISO, UTC) */
+  kickoff: string;
+  /** Temporada (para el tracker de aciertos) */
+  season: string;
 };
 
 /** Partido por jugarse: probabilidades (en %, suman 100) y recomendación. */
@@ -35,7 +39,13 @@ export type UpcomingMatch = MatchBase & {
 };
 
 /** Partido en vivo o terminado. */
-export type FinishedMatch = MatchBase & { status: "final" | "live"; score: string; detail: string };
+export type FinishedMatch = MatchBase & {
+  status: "final" | "live";
+  score: string;
+  homeScore: number;
+  awayScore: number;
+  detail: string;
+};
 
 export type LeagueData =
   | { ok: true; upcoming: UpcomingMatch[]; finished: FinishedMatch[]; updatedAt: string }
@@ -50,7 +60,6 @@ function windowFor(league: League) {
   if (league.espn === "football/nfl") return { aheadDays: 7, backDays: 4 };
   return { aheadDays: 2, backDays: 2 };
 }
-const MAX_RESULTS = 12;
 const SOON_DAYS = 3;
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -124,6 +133,8 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         awayLogo: e.away.logo,
         date: dateFmt.format(t),
         note: e.note,
+        kickoff: e.date,
+        season: e.season,
       };
 
       if (e.state === "pre") {
@@ -137,13 +148,15 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
           ...base,
           status: e.state === "in" ? "live" : "final",
           score: `${e.home.score ?? "-"} - ${e.away.score ?? "-"}`,
+          homeScore: Number(e.home.score ?? NaN),
+          awayScore: Number(e.away.score ?? NaN),
           detail: e.detail,
         });
       }
     }
 
     cacheLife({ stale: 300, revalidate: 600, expire: 3600 }); // refresca cada ~10 min
-    return { ok: true, upcoming, finished: finished.reverse().slice(0, MAX_RESULTS), updatedAt };
+    return { ok: true, upcoming, finished: finished.reverse(), updatedAt };
   } catch (err) {
     console.error(`[picks] ${league.id}:`, err);
     cacheLife({ stale: 30, revalidate: 60, expire: 120 }); // si falló, reintenta pronto

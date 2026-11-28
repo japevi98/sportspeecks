@@ -18,6 +18,7 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 - ✅ Fase 1b: layout tipo Monday (sidebar colapsable, tabla de picks con colores de confianza)
 - ✅ Fase 2: datos reales de ESPN (sin API key) + modelos Poisson y log5, con caché
 - ✅ Fase 3: pestaña Mundial 2026 (Elo + Poisson, 104 partidos, precisión del modelo)
+- ✅ Extra: tracker de aciertos del modelo (`/aciertos`, Neon) con archivo por temporada
 - ⏳ **Siguiente: Fase 4**, tracker de apuestas + EV/Kelly con Neon
 - Pendiente: que yo configure las variables de entorno en Vercel y apruebe el push de la rama `nextjs`
 
@@ -34,7 +35,8 @@ Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel e
 - `lib/session.ts`: sesión JWT (`jose`) en la cookie httpOnly `sp_session`, con `verifySession()`.
 - `proxy.ts`: el portero que manda a `/login` sin sesión válida (en Next 16 `middleware` se llama `proxy`).
 - `legacy/`: versión anterior en HTML/JS plano, solo como referencia. Se borra al terminar la migración.
-- Variables de entorno: `APP_USER`, `APP_PASSWORD`, `SESSION_SECRET` (ver `.env.example`).
+- `lib/db.ts` (Neon, crea la tabla `predictions` sola) y `lib/tracker.ts`: guarda la predicción antes del partido (se congela al empezar) y la califica al terminar. Se llama con `after()` al ver picks y con el cron diario `app/api/cron/track` (vercel.json, 10:00 UTC, protegido con `CRON_SECRET`; `proxy.ts` excluye `/api/cron`). La temporada actual de cada liga es la más reciente; las anteriores van a la pestaña Archivo.
+- Variables de entorno: `APP_USER`, `APP_PASSWORD`, `SESSION_SECRET`, `DATABASE_URL`, `CRON_SECRET` (ver `.env.example`).
 
 ## Comandos
 

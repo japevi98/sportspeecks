@@ -99,6 +99,8 @@ function ProbCell({ value, best }: { value: number; best: boolean }) {
   );
 }
 
+const MAX_RESULTS = 12;
+
 export function ResultsGroup({ matches }: { matches: FinishedMatch[] }) {
   if (matches.length === 0) return null;
   return (
@@ -114,7 +116,7 @@ export function ResultsGroup({ matches }: { matches: FinishedMatch[] }) {
             </tr>
           </thead>
           <tbody>
-            {matches.map((m) => (
+            {matches.slice(0, MAX_RESULTS).map((m) => (
               <tr key={m.id} className="border-t border-line bg-card">
                 <td className="px-3 py-2">
                   <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />

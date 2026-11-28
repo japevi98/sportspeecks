@@ -1,0 +1,180 @@
+import "server-only";
+import { ensureSchema, getSql, hasDb } from "./db";
+import { ALL_LEAGUES } from "./leagues";
+import { confidenceOf, getLeagueData } from "./picks";
+
+// Tracker de aciertos del modelo.
+// 1) ANTES del partido guardamos la predicción (y la vamos actualizando
+//    mientras no empiece, porque la tabla de posiciones cambia).
+// 2) Cuando termina, guardamos el marcador y si el modelo acertó.
+// Así solo contamos predicciones hechas de verdad antes de jugar.
+
+// Los datos de ESPN se refrescan cada ~10 min, así que no tiene caso escribir
+// en la base de datos más seguido que eso.
+const MIN_GAP_MS = 10 * 60 * 1000;
+const lastRun = new Map<string, number>();
+
+/** Guarda predicciones nuevas y resultados de una liga. Regresa cuántos tocó. */
+export async function recordLeague(leagueId: string, { force = false } = {}) {
+  if (!hasDb()) return { saved: 0, settled: 0 };
+  const started = Date.now();
+  if (!force && started - (lastRun.get(leagueId) ?? 0) < MIN_GAP_MS) return { saved: 0, settled: 0 };
+  lastRun.set(leagueId, started);
+  const data = await getLeagueData(leagueId);
+  if (!data.ok) return { saved: 0, settled: 0 };
+  await ensureSchema();
+  const sql = getSql();
+  const now = Date.now();
+
+  // ── 1) Predicciones de partidos que todavía no empiezan ──
+  const up = data.upcoming.filter((m) => Date.parse(m.kickoff) > now);
+  if (up.length > 0) {
+    // unnest() convierte listas en filas: así guardamos todos en una sola consulta.
+    await sql.query(
+      `INSERT INTO predictions (league_id, event_id, season, kickoff, home, away, hp, dp, ap, rec, confidence)
+       SELECT $1, * FROM unnest($2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::text[],
+                                $7::smallint[], $8::smallint[], $9::smallint[], $10::text[], $11::text[])
+       ON CONFLICT (league_id, event_id) DO UPDATE SET
+         season = EXCLUDED.season, kickoff = EXCLUDED.kickoff, home = EXCLUDED.home, away = EXCLUDED.away,
+         hp = EXCLUDED.hp, dp = EXCLUDED.dp, ap = EXCLUDED.ap, rec = EXCLUDED.rec,
+         confidence = EXCLUDED.confidence, updated_at = now()
+       -- una vez que el partido empezó, la predicción queda congelada
+       WHERE predictions.result IS NULL AND predictions.kickoff > now()`,
+      [
+        leagueId,
+        up.map((m) => m.id),
+        up.map((m) => m.season),
+        up.map((m) => m.kickoff),
+        up.map((m) => m.home),
+        up.map((m) => m.away),
+        up.map((m) => m.hp),
+        up.map((m) => m.dp),
+        up.map((m) => m.ap),
+        up.map((m) => m.rec),
+        up.map((m) => confidenceOf(m)),
+      ],
+    );
+  }
+
+  // ── 2) Resultados de partidos terminados ──
+  const done = data.finished.filter(
+    (m) => m.status === "final" && Number.isFinite(m.homeScore) && Number.isFinite(m.awayScore),
+  );
+  let settled = 0;
+  if (done.length > 0) {
+    const rows = await sql.query(
+      `UPDATE predictions p SET
+         home_score = r.hs, away_score = r.aws,
+         result = CASE WHEN r.hs > r.aws THEN 'Local' WHEN r.hs = r.aws THEN 'Empate' ELSE 'Visitante' END,
+         hit = (p.rec = CASE WHEN r.hs > r.aws THEN 'Local' WHEN r.hs = r.aws THEN 'Empate' ELSE 'Visitante' END),
+         settled_at = now()
+       FROM unnest($2::text[], $3::smallint[], $4::smallint[]) AS r(event_id, hs, aws)
+       WHERE p.league_id = $1 AND p.event_id = r.event_id AND p.result IS NULL
+       RETURNING p.event_id`,
+      [leagueId, done.map((m) => m.id), done.map((m) => m.homeScore), done.map((m) => m.awayScore)],
+    );
+    settled = rows.length;
+  }
+
+  return { saved: up.length, settled };
+}
+
+/** Recorre todas las ligas (lo usa el cron diario). */
+export async function recordAll() {
+  const results = await Promise.allSettled(ALL_LEAGUES.map((l) => recordLeague(l.id, { force: true })));
+  return Object.fromEntries(
+    ALL_LEAGUES.map((l, i) => {
+      const r = results[i];
+      return [l.id, r.status === "fulfilled" ? r.value : { error: String(r.reason) }];
+    }),
+  );
+}
+
+// ── Estadísticas para la pantalla ─────────────────────
+
+export type SeasonStats = {
+  leagueId: string;
+  season: string;
+  settled: number;
+  hits: number;
+  pending: number;
+  /** Error promedio de las probabilidades (0 = perfecto). null si aún no hay resultados */
+  brier: number | null;
+  conf: Record<"alta" | "media" | "baja", { hits: number; total: number }>;
+  from: string;
+  to: string;
+};
+
+export type RecentPrediction = {
+  leagueId: string;
+  home: string;
+  away: string;
+  kickoff: string;
+  rec: string;
+  confidence: string;
+  hp: number;
+  dp: number;
+  ap: number;
+  score: string;
+  hit: boolean;
+};
+
+export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recent: RecentPrediction[] }> {
+  await ensureSchema();
+  const sql = getSql();
+  const [rows, recentRows] = await Promise.all([
+    sql`
+      SELECT league_id, season,
+        count(*) FILTER (WHERE result IS NOT NULL)::int AS settled,
+        count(*) FILTER (WHERE hit)::int AS hits,
+        count(*) FILTER (WHERE result IS NULL)::int AS pending,
+        avg( (hp / 100.0 - (result = 'Local')::int) ^ 2
+           + (dp / 100.0 - (result = 'Empate')::int) ^ 2
+           + (ap / 100.0 - (result = 'Visitante')::int) ^ 2 ) FILTER (WHERE result IS NOT NULL) AS brier,
+        count(*) FILTER (WHERE result IS NOT NULL AND confidence = 'alta')::int  AS alta_total,
+        count(*) FILTER (WHERE hit AND confidence = 'alta')::int                 AS alta_hits,
+        count(*) FILTER (WHERE result IS NOT NULL AND confidence = 'media')::int AS media_total,
+        count(*) FILTER (WHERE hit AND confidence = 'media')::int                AS media_hits,
+        count(*) FILTER (WHERE result IS NOT NULL AND confidence = 'baja')::int  AS baja_total,
+        count(*) FILTER (WHERE hit AND confidence = 'baja')::int                 AS baja_hits,
+        min(kickoff) AS first_game, max(kickoff) AS last_game
+      FROM predictions
+      GROUP BY league_id, season`,
+    sql`
+      SELECT league_id, home, away, kickoff, rec, confidence, hp, dp, ap, home_score, away_score, hit
+      FROM predictions WHERE result IS NOT NULL
+      ORDER BY kickoff DESC LIMIT 25`,
+  ]);
+
+  const seasons: SeasonStats[] = rows.map((r) => ({
+    leagueId: String(r.league_id),
+    season: String(r.season),
+    settled: Number(r.settled),
+    hits: Number(r.hits),
+    pending: Number(r.pending),
+    brier: r.brier === null ? null : Number(r.brier),
+    conf: {
+      alta: { hits: Number(r.alta_hits), total: Number(r.alta_total) },
+      media: { hits: Number(r.media_hits), total: Number(r.media_total) },
+      baja: { hits: Number(r.baja_hits), total: Number(r.baja_total) },
+    },
+    from: new Date(r.first_game as string).toISOString(),
+    to: new Date(r.last_game as string).toISOString(),
+  }));
+
+  const recent: RecentPrediction[] = recentRows.map((r) => ({
+    leagueId: String(r.league_id),
+    home: String(r.home),
+    away: String(r.away),
+    kickoff: new Date(r.kickoff as string).toISOString(),
+    rec: String(r.rec),
+    confidence: String(r.confidence),
+    hp: Number(r.hp),
+    dp: Number(r.dp),
+    ap: Number(r.ap),
+    score: `${r.home_score} - ${r.away_score}`,
+    hit: Boolean(r.hit),
+  }));
+
+  return { seasons, recent };
+}

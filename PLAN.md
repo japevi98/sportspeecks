@@ -12,6 +12,7 @@
 | 1b. Layout tipo Monday | ✅ Hecha |
 | 2. Datos reales gratis | ✅ Hecha |
 | 3. FIFA World Cup 2026 | ✅ Hecha |
+| Extra. Tracker de aciertos del modelo | ✅ Hecho (falta crear Neon) |
 | 4. Tracker de apuestas + EV/Kelly | ⏳ Siguiente |
 
 ---
@@ -98,4 +99,6 @@ Plan original:
 - [ ] Generar `SESSION_SECRET` con `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`.
 - [ ] Poner `APP_USER`, `APP_PASSWORD` y `SESSION_SECRET` en Vercel → Settings → Environment Variables (Production y Preview).
 - [ ] Revisar en Vercel → Settings → Build and Deployment que *Framework Preset* diga **Next.js**.
+- [ ] Crear la base de datos gratis en Neon y poner `DATABASE_URL` en `.env.local` y en Vercel.
+- [ ] Generar `CRON_SECRET` (mismo comando que `SESSION_SECRET`) y ponerlo en Vercel.
 - [ ] Aprobar el `git push` de la rama `nextjs`.
