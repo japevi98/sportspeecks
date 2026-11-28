@@ -1,8 +1,4 @@
-// ── CREDENTIALS (cambia estas a las tuyas) ───────
-const USERS = {
-  'arturo': 'peecks2024',   // usuario: contraseña
-  'admin':  'sp_admin',     // puedes agregar más
-};
+// (Credenciales eliminadas: el login ahora vive en el servidor de Next.js)
 
 // ── SPORTS & LEAGUES ─────────────────────────────
 const SPORTS = [

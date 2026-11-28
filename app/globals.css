@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+/* Colores de Sports Peecks (los mismos de la versión anterior) */
+:root {
+  --bg: #0a0a0a;
+  --card: #141414;
+  --card2: #1c1c1c;
+  --border: rgba(255, 255, 255, 0.08);
+  --text: #f2f2f2;
+  --muted: #8a8a8a;
+  --green: #00c853;
+  --red: #ff3b30;
+  --amber: #ffb300;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-card2: var(--card2);
+  --color-line: var(--border);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-brand: var(--green);
+  --color-danger: var(--red);
+  --color-warn: var(--amber);
+  --font-sans: var(--font-inter);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+}
