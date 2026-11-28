@@ -3,6 +3,8 @@ import { cacheLife } from "next/cache";
 import { getMatchAlerts, type Alert } from "./alerts";
 import { getClubRatings, predictClub, type ClubRatings } from "./club-elo";
 import { getUsRatings, predictUsElo, type UsRatings } from "./us-elo";
+import { findMarket, getMarketOdds, type Side } from "./market";
+import { expectedValue } from "./odds";
 import { getScoreboard, getStandings, type EspnEvent } from "./espn";
 import { getLeague, TIME_ZONE, type League } from "./leagues";
 import { leagueGoalAverage, predictSoccer, predictUs, toPercents } from "./model";
@@ -41,7 +43,23 @@ export type UpcomingMatch = MatchBase & {
   soon: boolean;
   /** Avisos de rotación o bajas importantes (ver lib/alerts.ts) */
   alerts: Alert[];
+  /** Lo que dicen las casas de apuestas (ver lib/market.ts), si hay clave y cuotas */
+  market?: MarketInfo;
 };
+
+export type MarketInfo = {
+  /** % del mercado sin el margen de la casa (suman 100) */
+  hp: number;
+  dp: number;
+  ap: number;
+  /** "Pinnacle" o "promedio de N casas" */
+  source: string;
+  /** Si el modelo ve valor: el resultado, la mejor cuota, la casa y el EV (0.12 = +12 %) */
+  value?: { rec: Recommendation; price: number; book: string; ev: number };
+};
+
+/** EV mínimo para marcar una apuesta como "valor" (5 %), para no confiar en diferencias chiquitas. */
+const MIN_VALUE_EV = 0.05;
 
 /** Partido en vivo o terminado. */
 export type FinishedMatch = MatchBase & {
@@ -174,6 +192,19 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
       }
     }
 
+    // Cuotas de las casas (solo si hay partidos en los próximos días, para no gastar consultas).
+    if (upcoming.some((m) => m.soon)) {
+      const odds = await getMarketOdds(league.espn).catch((err) => {
+        console.error("[cuotas]", err);
+        return [];
+      });
+      for (const m of upcoming) {
+        const e = events.get(m.id)!;
+        const mk = findMarket(odds, e.home.name, e.away.name, m.kickoff);
+        if (mk) m.market = marketInfo(m, mk.fair, mk.best, mk.source);
+      }
+    }
+
     // Alertas de alineación/bajas, todas en paralelo.
     await Promise.all(
       upcoming.map(async (m) => {
@@ -255,6 +286,31 @@ function predict(
     ? `Elo ${Math.round(usElo!.ratings[e.home.id])} – ${Math.round(usElo!.ratings[e.away.id])}`
     : "Modelo de tabla";
   return { ...base, note: base.note ? `${base.note} · ${source}` : source, status: "scheduled", hp, dp: 0, ap, rec: pickRec(hp, 0, ap) };
+}
+
+/** Junta las cuotas con el % del modelo y busca la apuesta con más valor. */
+function marketInfo(
+  m: UpcomingMatch,
+  fair: Partial<Record<Side, number>>,
+  best: Partial<Record<Side, { price: number; book: string }>>,
+  source: string,
+): MarketInfo {
+  let hp: number, dp = 0, ap: number;
+  if (fair.draw !== undefined) [hp, dp, ap] = toPercents([fair.home ?? 0, fair.draw, fair.away ?? 0]);
+  else [hp, ap] = toPercents([fair.home ?? 0, fair.away ?? 0]);
+  const sides: [Side, Recommendation, number][] = [
+    ["home", "Local", m.hp],
+    ["draw", "Empate", m.dp],
+    ["away", "Visitante", m.ap],
+  ];
+  let value: MarketInfo["value"];
+  for (const [side, rec, pct] of sides) {
+    const b = best[side];
+    if (!b || pct <= 0) continue;
+    const ev = expectedValue(pct / 100, b.price);
+    if (ev >= MIN_VALUE_EV && (!value || ev > value.ev)) value = { rec, price: b.price, book: b.book, ev };
+  }
+  return { hp, dp, ap, source, value };
 }
 
 function pickRec(hp: number, dp: number, ap: number): Recommendation {

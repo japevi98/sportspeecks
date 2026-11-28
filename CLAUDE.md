@@ -5,7 +5,7 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 
 ## Restricciones (obligatorias)
 
-- **Costo $0.** Nada de APIs ni servicios de pago; solo planes gratis (Vercel Hobby, endpoints públicos de ESPN, Neon free).
+- **Costo $0.** Nada de APIs ni servicios de pago; solo planes gratis (Vercel Hobby, endpoints públicos de ESPN, Neon free, The Odds API Starter).
 - **Soy principiante.** Explícame todo **paso a paso y en español**: qué hace cada cambio, por qué, y qué tengo que hacer yo (comandos exactos, clics en Vercel).
 - **Nunca hagas `git push` sin preguntarme.** Unir con `main` (producción) también se pregunta aparte.
 - Haz commits pequeños por fase y espera mi aprobación antes de empezar una fase nueva.
@@ -23,7 +23,8 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 - ✅ Mejora 1: Elo de clubes para fútbol (`lib/club-elo.ts`), probado con `scripts/backtest-elo.mjs`
 - ✅ Mejora 2: corrección de empates (Dixon-Coles) en el Elo de clubes
 - ✅ Mejora 3: Elo para NBA/NHL/NFL (`lib/us-elo.ts`, calendario por equipo de ESPN), probado con `scripts/backtest-us.mjs`
-- ⏳ Siguiente: cuotas con The Odds API (plan gratis)
+- ✅ Mejora 4: cuotas con The Odds API (`lib/market.ts`, plan gratis, caché 24 h por liga ≈ 300 consultas/mes): % del mercado (Pinnacle sin margen, o promedio) y aviso 💰 de valor cuando EV ≥ 5 % a la mejor cuota
+- ⏳ Siguiente: descanso/viajes, lesiones con peso, xG; y después props por partido (Arturo los explicará)
 - ✅ En producción desde el 28 nov 2026 (`main` = `nextjs`, fast-forward). Variables en Vercel: solo Production (las Sensitive no se pudieron poner en Preview)
 
 Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel es `main`.
@@ -39,7 +40,7 @@ Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel e
 - `lib/session.ts`: sesión JWT (`jose`) en la cookie httpOnly `sp_session`, con `verifySession()`.
 - `proxy.ts`: el portero que manda a `/login` sin sesión válida (en Next 16 `middleware` se llama `proxy`).
 - `lib/db.ts` (Neon, crea la tabla `predictions` sola) y `lib/tracker.ts`: guarda la predicción antes del partido (se congela al empezar) y la califica al terminar. Se llama con `after()` al ver picks y con el cron diario `app/api/cron/track` (vercel.json, 10:00 UTC, y cada 30 min con GitHub Actions en `.github/workflows/tracker.yml`, que usa el secret `CRON_SECRET` y la variable `APP_URL` de GitHub; protegido con `CRON_SECRET`; `proxy.ts` excluye `/api/cron`). La temporada actual de cada liga es la más reciente; las anteriores van a la pestaña Archivo.
-- Variables de entorno: `APP_USER`, `APP_PASSWORD`, `SESSION_SECRET`, `DATABASE_URL`, `CRON_SECRET` (ver `.env.example`).
+- Variables de entorno: `APP_USER`, `APP_PASSWORD`, `SESSION_SECRET`, `DATABASE_URL`, `CRON_SECRET`, `ODDS_API_KEY` (opcional) (ver `.env.example`).
 
 ## Comandos
 

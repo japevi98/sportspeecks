@@ -66,6 +66,7 @@ function PickRow({ m }: { m: UpcomingMatch }) {
       <td className="sticky left-0 z-10 min-w-[210px] bg-inherit px-3 py-2">
         <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
         {m.note && <div className="text-xs text-muted">{m.note}</div>}
+        {m.market && <MarketLine m={m} />}
         {m.alerts.map((a, i) => (
           <div
             key={i}
@@ -96,6 +97,27 @@ function PickRow({ m }: { m: UpcomingMatch }) {
         {conf.label}
       </td>
     </tr>
+  );
+}
+
+/** Lo que dicen las casas, y si el modelo ve una apuesta con valor. */
+function MarketLine({ m }: { m: UpcomingMatch }) {
+  const mk = m.market!;
+  const pcts = m.dp > 0 ? `${mk.hp}% · ${mk.dp}% · ${mk.ap}%` : `${mk.hp}% · ${mk.ap}%`;
+  return (
+    <>
+      <div className="text-xs text-muted" title="Probabilidad que dan las casas de apuestas, sin su margen">
+        Casas ({mk.source}): {pcts}
+      </div>
+      {mk.value && (
+        <div
+          className="mt-1 rounded bg-brand/15 px-1.5 py-0.5 text-xs font-semibold text-brand"
+          title="El modelo le da más probabilidad que la cuota: a la larga, apostar así gana dinero. Compara con la cuota de tu casa antes de apostar."
+        >
+          💰 Valor: {mk.value.rec} a {mk.value.price.toFixed(2)} ({mk.value.book}) · EV +{Math.round(mk.value.ev * 100)}%
+        </div>
+      )}
+    </>
   );
 }
 
