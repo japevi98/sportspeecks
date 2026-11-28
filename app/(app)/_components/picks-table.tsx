@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { League } from "@/lib/leagues";
+import { PROPS_LEAGUES } from "@/lib/props/stats";
 import {
   confidenceOf,
   recProbability,
@@ -47,7 +48,7 @@ export function PicksGroup({
             </thead>
             <tbody>
               {matches.map((m) => (
-                <PickRow key={m.id} m={m} />
+                <PickRow key={m.id} m={m} leagueId={league.id} />
               ))}
             </tbody>
           </table>
@@ -57,7 +58,7 @@ export function PicksGroup({
   );
 }
 
-function PickRow({ m }: { m: UpcomingMatch }) {
+function PickRow({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
   const conf = CONF[confidenceOf(m)];
   const best = Math.max(m.hp, m.dp, m.ap);
   return (
@@ -67,6 +68,11 @@ function PickRow({ m }: { m: UpcomingMatch }) {
         <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
         {m.note && <div className="text-xs text-muted">{m.note}</div>}
         {m.market && <MarketLine m={m} />}
+        {PROPS_LEAGUES.includes(leagueId) && (
+          <Link href={`/partido/${leagueId}/${m.id}`} className="mt-1 inline-block text-xs font-semibold text-brand hover:underline">
+            📊 Ver props →
+          </Link>
+        )}
         {m.alerts.map((a, i) => (
           <div
             key={i}

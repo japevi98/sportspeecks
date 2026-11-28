@@ -1,0 +1,143 @@
+"use client";
+
+import { useState } from "react";
+import { expectedValue, parseOdds } from "@/lib/odds";
+import { defaultLine, mean, overProbability, type Prop } from "@/lib/props/stats";
+
+// Tarjeta de un prop: barras con los últimos partidos y una línea que puedes
+// mover. Verde = pasó la línea (over), rojo = no la pasó (under).
+// Es de cliente para que todo se recalcule al instante al mover la línea.
+
+type Filter = "todos" | "local" | "visita" | "rival";
+
+export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean; rival: string }) {
+  const all = prop.games;
+  const [line, setLine] = useState(() => defaultLine(all.map((g) => g.value)));
+  const [filter, setFilter] = useState<Filter>("todos");
+  const [oddsText, setOddsText] = useState("");
+  const [side, setSide] = useState<"over" | "under">("over");
+
+  const games = all.filter((g) =>
+    filter === "local" ? g.home : filter === "visita" ? !g.home : filter === "rival" ? g.opp === rival : true,
+  );
+  const values = games.map((g) => g.value);
+  const overs = values.filter((v) => v > line).length;
+  const pOver = overProbability(values, line, prop.kind);
+  const pSide = pOver === null ? null : side === "over" ? pOver : 1 - pOver;
+  const odds = parseOdds(oddsText);
+  const ev = odds && pSide !== null ? expectedValue(pSide, odds) : null;
+
+  // Escala de las barras: el valor más alto o 1.5× la línea.
+  const max = Math.max(...all.map((g) => g.value), line * 1.5, 1);
+  const step = prop.kind === "count" ? 1 : 5;
+  const shown = [...games].reverse(); // de más viejo (izquierda) a más reciente (derecha)
+
+  return (
+    <div className="rounded-lg border border-line bg-card p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-sm font-semibold">{prop.label}</div>
+        <div className="text-right text-xs text-muted">
+          Prom. {mean(values).toFixed(1)}
+        </div>
+      </div>
+
+      {/* Filtros */}
+      <div className="mt-2 flex flex-wrap gap-1 text-xs">
+        {(
+          [
+            ["todos", "Todos"],
+            ["local", "Local"],
+            ["visita", "Visita"],
+            ["rival", `vs ${rival}`],
+          ] as const
+        ).map(([f, label]) => (
+          <button
+            key={f}
+            type="button"
+            onClick={() => setFilter(f)}
+            className={`rounded-full border px-2 py-0.5 ${filter === f ? "border-brand bg-brand/15 text-brand" : "border-line text-muted hover:bg-card2"} ${f === (isHome ? "local" : "visita") ? "font-semibold" : ""}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Barras */}
+      {shown.length === 0 ? (
+        <p className="mt-3 text-xs text-muted">Sin partidos con este filtro.</p>
+      ) : (
+        <div className="relative mt-3 flex h-28 items-end gap-1">
+          <div
+            className="pointer-events-none absolute right-0 left-0 border-t border-dashed border-text/60"
+            style={{ bottom: `${(line / max) * 100}%` }}
+          />
+          {shown.map((g) => (
+            <div key={g.eventId} className="flex h-full flex-1 flex-col items-center justify-end" title={`${g.home ? "vs" : "@"} ${g.opp} · ${g.date.slice(0, 10)}`}>
+              <span className="text-[10px] tabular-nums text-muted">{g.value}</span>
+              <div
+                className={`w-full rounded-t ${g.value > line ? "bg-brand" : "bg-danger/80"}`}
+                style={{ height: `${Math.max((g.value / max) * 100, 2)}%` }}
+              />
+              <span className="mt-0.5 truncate text-[9px] text-muted">{g.opp}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Línea */}
+      <div className="mt-3 flex items-center gap-2 text-xs">
+        <button type="button" className="rounded border border-line px-2" onClick={() => setLine((l) => Math.max(0.5, l - step))}>
+          −
+        </button>
+        <input
+          type="range"
+          min={0.5}
+          max={Math.ceil(max) + 0.5}
+          step={0.5}
+          value={line}
+          onChange={(e) => setLine(Number(e.target.value))}
+          className="flex-1 accent-[var(--green)]"
+        />
+        <button type="button" className="rounded border border-line px-2" onClick={() => setLine((l) => l + step)}>
+          +
+        </button>
+        <span className="w-12 text-right font-bold tabular-nums">{line}</span>
+      </div>
+
+      {/* Resultado */}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span>
+          Over: <b className="tabular-nums">{overs}/{values.length}</b>
+          {pOver !== null && (
+            <>
+              {" "}· estimado <b className="tabular-nums">{Math.round(pOver * 100)}%</b>
+            </>
+          )}
+        </span>
+        <span className="flex items-center gap-1">
+          <select
+            value={side}
+            onChange={(e) => setSide(e.target.value as "over" | "under")}
+            className="rounded border border-line bg-card2 px-1 py-0.5"
+          >
+            <option value="over">Over</option>
+            <option value="under">Under</option>
+          </select>
+          <input
+            value={oddsText}
+            onChange={(e) => setOddsText(e.target.value)}
+            placeholder="Cuota"
+            inputMode="decimal"
+            className="w-16 rounded border border-line bg-card2 px-1 py-0.5"
+          />
+        </span>
+      </div>
+      {ev !== null && (
+        <div className={`mt-1 text-xs font-semibold ${ev > 0 ? "text-brand" : "text-danger"}`}>
+          EV {ev > 0 ? "+" : ""}
+          {Math.round(ev * 100)}% {ev > 0.05 ? "· 💰 hay valor" : ev > 0 ? "· valor chico" : "· sin valor"}
+        </div>
+      )}
+    </div>
+  );
+}
