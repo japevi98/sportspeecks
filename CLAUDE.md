@@ -17,7 +17,8 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 - ✅ Fase 1a: login en servidor
 - ✅ Fase 1b: layout tipo Monday (sidebar colapsable, tabla de picks con colores de confianza)
 - ✅ Fase 2: datos reales de ESPN (sin API key) + modelos Poisson y log5, con caché
-- ⏳ **Siguiente: Fase 3**, pestaña Mundial 2026
+- ✅ Fase 3: pestaña Mundial 2026 (Elo + Poisson, 104 partidos, precisión del modelo)
+- ⏳ **Siguiente: Fase 4**, tracker de apuestas + EV/Kelly con Neon
 - Pendiente: que yo configure las variables de entorno en Vercel y apruebe el push de la rama `nextjs`
 
 Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel es `main`.
@@ -28,8 +29,8 @@ Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel e
 - `app/login/`: página, formulario y server actions (`login`, `logout`).
 - `app/(app)/`: todo lo privado. Lo que lee la sesión va dentro de `<Suspense>` (lo exige Cache Components).
 - `app/(app)/_components/`: `app-shell` (encabezado + sidebar, cliente), `sidebar`, `picks-table`, `private` (re-verifica la sesión).
-- `app/(app)/liga/[id]/`: una página por liga (`generateStaticParams`). `mundial/` y `tracker/` son marcadores de las fases 3 y 4.
-- `lib/leagues.ts`: ligas y su ruta en ESPN (lo usa también el sidebar). `lib/espn.ts`: lectura de ESPN. `lib/model.ts`: modelos. `lib/picks.ts`: arma los picks con `"use cache"` y reglas de confianza (Alta ≥65 %, Media 50–64 %, Baja <50 %).
+- `app/(app)/liga/[id]/`: una página por liga (`generateStaticParams`). `mundial/` usa `?fase=` y `?partido=` en la URL. `tracker/` es el marcador de la Fase 4.
+- `lib/leagues.ts`: ligas y su ruta en ESPN (lo usa también el sidebar). `lib/espn.ts`: lectura de ESPN. `lib/model.ts`: modelos. `lib/picks.ts`: arma los picks con `"use cache"` y reglas de confianza (Alta ≥65 %, Media 50–64 %, Baja <50 %). `lib/elo.ts` + `lib/worldcup.ts`: Mundial (dataset martj42 en GitHub).
 - `lib/session.ts`: sesión JWT (`jose`) en la cookie httpOnly `sp_session`, con `verifySession()`.
 - `proxy.ts`: el portero que manda a `/login` sin sesión válida (en Next 16 `middleware` se llama `proxy`).
 - `legacy/`: versión anterior en HTML/JS plano, solo como referencia. Se borra al terminar la migración.

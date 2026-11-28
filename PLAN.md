@@ -11,8 +11,8 @@
 | 1a. Login en servidor | ✅ Hecha (commit `63d6833`) |
 | 1b. Layout tipo Monday | ✅ Hecha |
 | 2. Datos reales gratis | ✅ Hecha |
-| 3. FIFA World Cup 2026 | ⏳ Siguiente |
-| 4. Tracker de apuestas + EV/Kelly | Pendiente |
+| 3. FIFA World Cup 2026 | ✅ Hecha |
+| 4. Tracker de apuestas + EV/Kelly | ⏳ Siguiente |
 
 ---
 
@@ -62,7 +62,11 @@ Plan original:
 - **Caché:** se usa la caché de Next.js. Los partidos se refrescan cada ~10 min y las tablas cada ~1 h. No hace falta base de datos.
 - **Probabilidades de fútbol:** modelo Poisson a partir de los goles a favor y en contra de la tabla. NBA, NHL y NFL muestran solo partidos y resultados por ahora.
 
-## Fase 3: Pestaña FIFA World Cup 2026
+## Fase 3: Pestaña FIFA World Cup 2026 ✅
+
+**Cómo quedó:** `lib/elo.ts` (Elo estilo eloratings.net + Poisson; BASE 1.2 y SLOPE 0.8 ajustados con ~17,000 partidos oficiales 2000–2025) y `lib/worldcup.ts` (descarga results.csv y shootouts.csv, calcula el Elo previo a cada partido, fases por orden 72/16/8/4/2/1/1, grupos por quién jugó con quién; caché de 1 día). Resultado del modelo: 68/104 aciertos 1X2 (65 %), Brier 0.500, picks de confianza alta 30/39.
+
+Plan original:
 
 - El Mundial ya se jugó (junio y julio de 2026). La pestaña mostrará los 104 partidos con sus resultados reales, y eso permite **medir qué tan bueno fue el modelo**.
 - **Elo:** se calcula a partir del dataset público de resultados internacionales (martj42/international_results en GitHub, gratis y con licencia libre).
