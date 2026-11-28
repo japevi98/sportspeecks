@@ -1,0 +1,39 @@
+# Sports Peecks
+
+App **privada** de análisis de apuestas deportivas (picks, probabilidades, tracker de apuestas). La uso solo yo, desde cualquier dispositivo, detrás de un login.
+Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progreso están en [PLAN.md](PLAN.md).
+
+## Restricciones (obligatorias)
+
+- **Costo $0.** Nada de APIs ni servicios de pago; solo planes gratis (Vercel Hobby, football-data.org free, endpoints públicos de ESPN, Neon free).
+- **Soy principiante.** Explícame todo **paso a paso y en español**: qué hace cada cambio, por qué, y qué tengo que hacer yo (comandos exactos, clics en Vercel).
+- **Nunca hagas `git push` sin preguntarme.** Unir con `main` (producción) también se pregunta aparte.
+- Haz commits pequeños por fase y espera mi aprobación antes de empezar una fase nueva.
+- Nunca pongas contraseñas, claves ni secretos en el código. Van en variables de entorno (`.env.local` en local, que está en `.gitignore`, y Vercel → Settings → Environment Variables en producción).
+
+## Fase actual
+
+- ✅ Fase 0: migración a Next.js
+- ✅ Fase 1a: login en servidor
+- ⏳ **Siguiente: Fase 1b**, el layout tipo Monday (sidebar colapsable con deportes y ligas, tabla de picks con colores de confianza)
+- Pendiente: que yo configure las variables de entorno en Vercel y apruebe el push de la rama `nextjs`
+
+Rama de trabajo: `nextjs` (salió de `v0.3`). La rama de producción en Vercel es `main`.
+
+## Stack y estructura
+
+- **Next.js 16** (App Router) + TypeScript + Tailwind v4. Tiene `cacheComponents: true` en `next.config.ts`.
+- `app/login/`: página, formulario y server actions (`login`, `logout`).
+- `app/(app)/`: todo lo privado. Lo que lee la sesión va dentro de `<Suspense>` (lo exige Cache Components).
+- `lib/session.ts`: sesión JWT (`jose`) en la cookie httpOnly `sp_session`, con `verifySession()`.
+- `proxy.ts`: el portero que manda a `/login` sin sesión válida (en Next 16 `middleware` se llama `proxy`).
+- `legacy/`: versión anterior en HTML/JS plano, solo como referencia. Se borra al terminar la migración.
+- Variables de entorno: `APP_USER`, `APP_PASSWORD`, `SESSION_SECRET` (ver `.env.example`).
+
+## Comandos
+
+- `npm run dev` levanta la app en http://localhost:3000
+- `npm run build` compila (hay que correrlo antes de cada commit)
+- `npm run lint` revisa el código
+
+@AGENTS.md
