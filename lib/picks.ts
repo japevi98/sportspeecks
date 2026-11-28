@@ -56,10 +56,19 @@ export type MarketInfo = {
   source: string;
   /** Si el modelo ve valor: el resultado, la mejor cuota, la casa y el EV (0.12 = +12 %) */
   value?: { rec: Recommendation; price: number; book: string; ev: number };
+  /** "Radar": hay EV pero el modelo se aleja más de 10 puntos del mercado. Solo para seguirlo, no para apostar. */
+  radar?: { rec: Recommendation; price: number; book: string; ev: number; gap: number };
 };
 
-/** EV mínimo para marcar una apuesta como "valor" (5 %), para no confiar en diferencias chiquitas. */
+// Reglas para marcar "valor" 💰 (todas tienen que cumplirse):
+/** EV mínimo (5 %), para no confiar en diferencias chiquitas. */
 const MIN_VALUE_EV = 0.05;
+/**
+ * Diferencia máxima entre el modelo y el mercado (10 puntos). Si el modelo se
+ * aleja más, casi siempre es porque no sabe algo (lesiones, alineación) y el
+ * mercado tiene la razón.
+ */
+const MAX_MODEL_GAP = 10;
 
 /** Partido en vivo o terminado. */
 export type FinishedMatch = MatchBase & {
@@ -298,19 +307,23 @@ function marketInfo(
   let hp: number, dp = 0, ap: number;
   if (fair.draw !== undefined) [hp, dp, ap] = toPercents([fair.home ?? 0, fair.draw, fair.away ?? 0]);
   else [hp, ap] = toPercents([fair.home ?? 0, fair.away ?? 0]);
-  const sides: [Side, Recommendation, number][] = [
-    ["home", "Local", m.hp],
-    ["draw", "Empate", m.dp],
-    ["away", "Visitante", m.ap],
-  ];
+  // Solo buscamos valor en el resultado que recomienda el modelo.
+  const side: Side = m.rec === "Local" ? "home" : m.rec === "Empate" ? "draw" : "away";
+  const modelPct = recProbability(m);
+  const marketPct = side === "home" ? hp : side === "draw" ? dp : ap;
+  const b = best[side];
   let value: MarketInfo["value"];
-  for (const [side, rec, pct] of sides) {
-    const b = best[side];
-    if (!b || pct <= 0) continue;
-    const ev = expectedValue(pct / 100, b.price);
-    if (ev >= MIN_VALUE_EV && (!value || ev > value.ev)) value = { rec, price: b.price, book: b.book, ev };
+  let radar: MarketInfo["radar"];
+  if (b) {
+    const ev = expectedValue(modelPct / 100, b.price);
+    const gap = modelPct - marketPct;
+    if (ev >= MIN_VALUE_EV) {
+      // Cerca del mercado: valor 💰. Muy lejos: solo al radar (poco fiable).
+      if (Math.abs(gap) <= MAX_MODEL_GAP) value = { rec: m.rec, price: b.price, book: b.book, ev };
+      else radar = { rec: m.rec, price: b.price, book: b.book, ev, gap };
+    }
   }
-  return { hp, dp, ap, source, value };
+  return { hp, dp, ap, source, value, radar };
 }
 
 function pickRec(hp: number, dp: number, ap: number): Recommendation {

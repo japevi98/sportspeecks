@@ -23,7 +23,7 @@ Está desplegada en **Vercel (plan Hobby, gratis)**. El plan completo y el progr
 - ✅ Mejora 1: Elo de clubes para fútbol (`lib/club-elo.ts`), probado con `scripts/backtest-elo.mjs`
 - ✅ Mejora 2: corrección de empates (Dixon-Coles) en el Elo de clubes
 - ✅ Mejora 3: Elo para NBA/NHL/NFL (`lib/us-elo.ts`, calendario por equipo de ESPN), probado con `scripts/backtest-us.mjs`
-- ✅ Mejora 4: cuotas con The Odds API (`lib/market.ts`, plan gratis, caché 24 h por liga ≈ 300 consultas/mes): % del mercado (Pinnacle sin margen, o promedio) y aviso 💰 de valor cuando EV ≥ 5 % a la mejor cuota
+- ✅ Mejora 4: cuotas con The Odds API (`lib/market.ts`, plan gratis, caché 24 h por liga ≈ 300 consultas/mes): % del mercado (Pinnacle sin margen, o promedio) y aviso 💰 de valor solo en el resultado recomendado, con EV ≥ 5 % a la mejor cuota y a ≤ 10 puntos del mercado (si se aleja más: 🔭 Radar, solo informativo)
 - ⏳ Siguiente: descanso/viajes, lesiones con peso, xG; y después props por partido (Arturo los explicará)
 - ✅ En producción desde el 28 nov 2026 (`main` = `nextjs`, fast-forward). Variables en Vercel: solo Production (las Sensitive no se pudieron poner en Preview)
 

@@ -117,6 +117,14 @@ function MarketLine({ m }: { m: UpcomingMatch }) {
           💰 Valor: {mk.value.rec} a {mk.value.price.toFixed(2)} ({mk.value.book}) · EV +{Math.round(mk.value.ev * 100)}%
         </div>
       )}
+      {mk.radar && (
+        <div
+          className="mt-1 text-xs text-muted italic"
+          title="El modelo ve valor, pero se aleja mucho de lo que dicen las casas. Lo más probable es que el mercado tenga la razón: solo para seguirlo, no para apostar."
+        >
+          🔭 Radar: {mk.radar.rec} a {mk.radar.price.toFixed(2)} · el modelo da {Math.round(mk.radar.gap)} pts más que las casas
+        </div>
+      )}
     </>
   );
 }
