@@ -1,0 +1,34 @@
+# Revisión automática del tracker cada 30 minutos (gratis con GitHub Actions).
+#
+# Vercel (plan gratis) solo deja correr el cron una vez al día. Con esto,
+# GitHub llama a /api/cron/track cada 30 min, así el tracker guarda las
+# predicciones ya con la alineación/bajas conocidas y resuelve los resultados
+# casi en cuanto terminan los partidos.
+#
+# Necesita dos datos en GitHub → Settings → Secrets and variables → Actions:
+#   - Secret   CRON_SECRET: la misma clave que pusiste en Vercel
+#   - Variable APP_URL:     tu dominio de producción, p. ej. https://sportspeecks.vercel.app
+name: Tracker cada 30 min
+
+on:
+  schedule:
+    - cron: "*/30 * * * *" # GitHub puede retrasarlo unos minutos; es normal
+  workflow_dispatch: # botón "Run workflow" para probarlo a mano
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Llamar a la revisión del tracker
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          if [ -z "$CRON_SECRET" ] || [ -z "$APP_URL" ]; then
+            echo "Falta el secret CRON_SECRET o la variable APP_URL en GitHub."
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error --max-time 120 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "${APP_URL%/}/api/cron/track"

@@ -94,6 +94,13 @@ Plan original:
 
 ---
 
+## Después del PLAN
+
+- ✅ Revisión del tracker cada 30 min con GitHub Actions (gratis).
+- ✅ Se borró `legacy/`.
+- ⏳ Pulir el modelo con datos del tracker: forma reciente, local/visita, ajuste por alertas.
+- Pendiente: más mercados en la calculadora (Más/Menos 2.5, Ambos anotan).
+
 ## Reglas de trabajo
 
 - Commits pequeños por fase, en la rama `nextjs`.
