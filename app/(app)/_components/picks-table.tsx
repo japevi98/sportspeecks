@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { League } from "@/lib/leagues";
-import type { PickLeg } from "@/lib/bet-pick";
+import type { PickGrade, PickLeg } from "@/lib/bet-pick";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
 import {
   confidenceOf,
@@ -117,14 +117,14 @@ function PickRow({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
   );
 }
 
-/** Columna final: la mejor apuesta de resultado y el mejor over/under. */
+/** Columna final: la mejor apuesta de resultado y el mejor over/under (solo 🟢 o 🟡). */
 function PickCell({ m }: { m: UpcomingMatch }) {
   const p = m.pick;
   if (!p) return <span className="text-xs text-muted">—</span>;
   return (
     <div className="space-y-1">
-      <LegLine leg={p.side} />
-      {p.total && <LegLine leg={p.total} />}
+      {p.side ? <LegLine leg={p.side} /> : p.noPick && <NoPickLine leg={p.noPick} />}
+      {p.total ? <LegLine leg={p.total} /> : p.totalNoPick && <NoPickLine leg={p.totalNoPick} />}
       <div className="text-[11px] text-muted">
         {p.projTotal !== undefined && <>Total esperado {p.projTotal.toFixed(1)} · </>}
         {p.provider ? `momios ${p.provider}` : "sin momios todavía"}
@@ -133,27 +133,45 @@ function PickCell({ m }: { m: UpcomingMatch }) {
   );
 }
 
-function legConf(prob: number): Confidence {
-  return prob >= 65 ? "alta" : prob >= 50 ? "media" : "baja";
-}
-
 const fmtOdds = (o: number) => (o > 0 ? `+${o}` : `${o}`);
 
+/** Cómo se ve cada etiqueta (ver gradeLeg en lib/bet-pick.ts). */
+const GRADE: Record<PickGrade, { icon: string; text: string; cell: string; tip: string }> = {
+  derecha: { icon: "🟢", text: "Derecha", cell: "bg-brand text-black", tip: "Momio -170 o mejor y probabilidad final de 66 % o más" },
+  parlay: { icon: "🟢", text: "Pierna de parlay", cell: "bg-brand text-black", tip: "Momio -250 o mejor y probabilidad final de 74 % o más" },
+  caro: { icon: "🟡", text: "Seguro pero caro", cell: "bg-warn text-black", tip: "Probabilidad alta, pero el momio de hoy no la paga" },
+  no: { icon: "🔴", text: "No recomendado", cell: "bg-card2 text-muted", tip: "No llega a 66 %: no se recomienda" },
+};
+
 function LegLine({ leg }: { leg: PickLeg }) {
-  const c = CONF[legConf(leg.prob)];
-  let tip = "Según el modelo. Sin momio para calcular el valor.";
+  const g = leg.grade ? GRADE[leg.grade] : undefined;
+  let tip = "Probabilidad final. Sin momio para ponerle etiqueta.";
+  if (g) tip = g.tip;
   if (leg.marketProb !== undefined) {
-    tip = `Modelo ${leg.prob}% · casa ${leg.marketProb}% (sin su margen)`;
+    tip += ` · Final ${leg.prob}% · casa ${leg.marketProb}% (sin su margen)`;
     if (leg.ev !== undefined) tip += ` · EV ${leg.ev > 0 ? "+" : ""}${Math.round(leg.ev * 100)}%`;
   }
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs" title={tip}>
-      {/* 🔭 = poco fiable: pastilla gris para que no parezca un pick seguro */}
-      <span className={`rounded px-1.5 py-0.5 font-bold tabular-nums ${leg.tag === "radar" ? "bg-card2 text-muted" : c.cell}`}>{leg.prob}%</span>
+      <span className={`rounded px-1.5 py-0.5 font-bold tabular-nums ${g ? g.cell : "bg-card2 text-text"}`}>{leg.prob}%</span>
       <span className="font-semibold whitespace-nowrap">{leg.label}</span>
       {leg.odds !== undefined && <span className="text-muted tabular-nums">{fmtOdds(leg.odds)}</span>}
-      {leg.tag === "valor" && <span title="EV ≥ 5 % y cerca de lo que dice la casa">💰</span>}
-      {leg.tag === "radar" && <span title="EV alto, pero el modelo se aleja mucho de la casa: solo para seguirlo">🔭</span>}
+      {g && (
+        <span className="whitespace-nowrap font-semibold">
+          {g.icon} {g.text}
+          {leg.valeSi !== undefined && <span className="font-normal text-muted"> · vale si {fmtOdds(leg.valeSi)} o mejor</span>}
+        </span>
+      )}
+      {leg.tag === "valor" && g && leg.grade !== "caro" && <span title="EV ≥ 5 % y cerca de lo que dice la casa">💰</span>}
+    </div>
+  );
+}
+
+/** Cuando nada es 🟢 ni 🟡: "sin pick", y la opción más probable solo como dato. */
+function NoPickLine({ leg }: { leg: PickLeg }) {
+  return (
+    <div className="text-xs text-muted" title={GRADE.no.tip}>
+      🔴 Sin pick · lo más probable: {leg.label} {leg.prob}%{leg.odds !== undefined && <> a {fmtOdds(leg.odds)}</>}
     </div>
   );
 }
@@ -256,6 +274,9 @@ export function ConfidenceLegend() {
           <span className="opacity-70">{k === "alta" ? "≥ 65 %" : k === "media" ? "50–64 %" : "< 50 %"}</span>
         </span>
       ))}
+      <span className="opacity-90">
+        · Pick: 🟢 Derecha (≥ -170 y ≥ 66 %) · 🟢 Pierna de parlay (≥ -250 y ≥ 74 %) · 🟡 Seguro pero caro · 🔴 No recomendado
+      </span>
     </div>
   );
 }

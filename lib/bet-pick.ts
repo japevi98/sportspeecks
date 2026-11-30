@@ -11,17 +11,25 @@
 //      contra de la tabla.
 // 2) Con esa distribución calculamos el % de cada línea que publica DraftKings
 //    (ESPN la da gratis) y el EV contra su momio.
-// 3) Elegimos: entre las opciones con al menos 50 % (seguridad), la de mejor EV
-//    (momio). Solo cuenta si el modelo no se aleja más de 10 puntos del mercado
-//    (la misma regla del aviso 💰 de lib/picks.ts).
+// 3) A cada opción le ponemos una etiqueta (ver gradeLeg) con la probabilidad
+//    FINAL (50 % modelo + 50 % Pinnacle) y el momio actual:
+//      🟢 Derecha          momio ≥ -170 y prob ≥ 66 %
+//      🟢 Pierna de parlay momio ≥ -250 y prob ≥ 74 %
+//      🟡 Seguro pero caro prob ≥ 66 % pero el momio no la paga ("vale si …")
+//      🔴 No recomendado   todo lo demás
+// 4) Pick principal: el 🟢 con mejor EV; si no hay, el 🟡 más probable.
+//    Un 🔴 NUNCA es pick principal (se muestra como "sin pick").
 
 import type { EspnLines } from "./espn";
+
+/** Etiqueta de una apuesta (ver gradeLeg). */
+export type PickGrade = "derecha" | "parlay" | "caro" | "no";
 
 /** Una apuesta concreta con lo que opina el modelo. */
 export type PickLeg = {
   /** "Chelsea -1.5", "Charlotte (ML)", "Más de 2.5" */
   label: string;
-  /** % de que gane según el modelo (sin contar el empate de la línea, si lo hay) */
+  /** % de que gane (probabilidad final; sin contar el empate de la línea, si lo hay) */
   prob: number;
   /** Momio americano de la casa (-155, +130), si hay */
   odds?: number;
@@ -31,13 +39,23 @@ export type PickLeg = {
   ev?: number;
   /** "valor" = EV ≥ 5 % y cerca del mercado. "radar" = EV alto pero lejos del mercado (poco fiable). */
   tag?: "valor" | "radar";
+  /** 🟢 derecha / 🟢 parlay / 🟡 caro / 🔴 no. Solo si hay momio. */
+  grade?: PickGrade;
+  /** Solo en 🟡: el momio americano a partir del cual sí valdría (p. ej. -170) */
+  valeSi?: number;
 };
 
 export type MatchPick = {
-  /** Mejor apuesta de resultado (moneyline o hándicap) */
-  side: PickLeg;
-  /** Mejor over/under, si hay de dónde sacarlo */
+  /** Pick principal de resultado (ML o hándicap): solo 🟢 o 🟡, o sin momio. Si no hay, undefined. */
+  side?: PickLeg;
+  /** Over/under: solo 🟢 o 🟡 (o sin momio, informativo) */
   total?: PickLeg;
+  /** Si no hubo pick: la opción más probable, solo como dato (es 🔴) */
+  noPick?: PickLeg;
+  /** Igual, para el over/under */
+  totalNoPick?: PickLeg;
+  /** Todas las opciones con momio y su etiqueta (las usa el parlay del día) */
+  options: PickLeg[];
   /** Total de goles/puntos que espera el modelo */
   projTotal?: number;
   /** De dónde salen los momios ("DraftKings") */
@@ -47,10 +65,27 @@ export type MatchPick = {
 /** Probabilidad de cada valor entero (diferencia de marcador o total). */
 type Dist = Map<number, number>;
 
-const MIN_SAFE = 50; // % mínimo para recomendar algo (seguridad)
-const MIN_SAFE_TOTAL = 45; // en over/under casi todo anda cerca de 50 %: ahí manda más el momio
 const MIN_VALUE_EV = 0.05;
 const MAX_MODEL_GAP = 10;
+
+// ── Etiquetas 🟢🟡🔴 ────────────────────────────────────
+// Un -170 necesita ganar 63 % para no perder dinero; pedir 66 % deja ~3 puntos
+// de colchón. Un -250 necesita 71 %; pedir 74 % deja el mismo colchón.
+export const STRAIGHT = { odds: -170, prob: 66 };
+export const PARLAY_LEG = { odds: -250, prob: 74 };
+
+/** ¿El momio americano `a` paga igual o más que `b`? (-150 paga más que -170; +120 más que -150) */
+export const paysAtLeast = (a: number, b: number) => toDecimalOdds(a) >= toDecimalOdds(b) - 1e-9;
+
+/** Etiqueta de una apuesta con su probabilidad (%) y su momio americano. */
+export function gradeLeg(prob: number, odds: number): { grade: PickGrade; valeSi?: number } {
+  if (prob >= STRAIGHT.prob && paysAtLeast(odds, STRAIGHT.odds)) return { grade: "derecha" };
+  if (prob >= PARLAY_LEG.prob && paysAtLeast(odds, PARLAY_LEG.odds)) return { grade: "parlay" };
+  if (prob >= STRAIGHT.prob) return { grade: "caro", valeSi: prob >= PARLAY_LEG.prob ? PARLAY_LEG.odds : STRAIGHT.odds };
+  return { grade: "no" };
+}
+
+const isGreen = (l: PickLeg) => l.grade === "derecha" || l.grade === "parlay";
 
 // ── Distribuciones ──────────────────────────────────────
 
@@ -156,7 +191,10 @@ export function usDists(espnPath: string, pHome: number, projTotal: number | und
 // ── Líneas ──────────────────────────────────────────────
 
 /** Momio americano → cuota decimal */
-const decimal = (american: number) => (american > 0 ? 1 + american / 100 : 1 + 100 / Math.abs(american));
+function toDecimalOdds(american: number) {
+  return american > 0 ? 1 + american / 100 : 1 + 100 / Math.abs(american);
+}
+const decimal = toDecimalOdds;
 
 /**
  * Gana / empata (se devuelve) / pierde una apuesta que gana si X + línea > 0.
@@ -186,6 +224,7 @@ function leg(label: string, r: { win: number; push: number; lose: number }, odds
   if (odds !== undefined) {
     out.odds = odds;
     out.ev = r.win * (decimal(odds) - 1) - r.lose;
+    Object.assign(out, gradeLeg(out.prob, odds));
     if (marketProb !== undefined) {
       out.marketProb = Math.round(marketProb * 100);
       const gap = prob - marketProb * 100;
@@ -203,20 +242,22 @@ function devig(...americans: number[]) {
 }
 
 const fmtLine = (l: number) => (l > 0 ? `+${l}` : `${l}`);
-const near = (l: PickLeg) => l.marketProb === undefined || Math.abs(l.prob - l.marketProb) <= MAX_MODEL_GAP;
 
-/** De varias opciones: las seguras (≥ min %) y cerca del mercado, la de mejor EV. */
-function best(options: PickLeg[], min = MIN_SAFE): PickLeg | undefined {
-  const priced = options.filter((o) => o.ev !== undefined);
-  const safe = priced.filter((o) => o.prob >= min);
-  const pool = safe.filter(near).length ? safe.filter(near) : safe;
-  return pool.sort((a, b) => b.ev! - a.ev!)[0];
+/**
+ * El pick principal de una lista de opciones con momio:
+ * 🟢 con mejor EV (si empatan en EV, la Derecha antes que la de parlay);
+ * si no hay 🟢, el 🟡 más probable. Nunca un 🔴.
+ */
+function choose(options: PickLeg[]): PickLeg | undefined {
+  const greens = options.filter(isGreen).sort((a, b) => b.ev! - a.ev!);
+  if (greens.length) return greens[0];
+  return options.filter((o) => o.grade === "caro").sort((a, b) => b.prob - a.prob)[0];
 }
 
 export type PickInput = {
   home: string;
   away: string;
-  /** % del modelo (suman 100; empate 0 en NBA/NHL/NFL) */
+  /** % final (suman 100; empate 0 en NBA/NHL/NFL) */
   hp: number;
   dp: number;
   ap: number;
@@ -249,30 +290,40 @@ export function buildPick(m: PickInput): MatchPick {
     );
   }
 
-  // Sin momios: lo que dice el modelo, sin EV.
-  const fallbackSide: PickLeg =
+  // Lo más probable según la probabilidad final (por si no hay pick).
+  const likeliest: PickLeg =
     m.hp >= m.ap && m.hp >= m.dp
       ? { label: `${m.home} (ML)`, prob: m.hp }
       : m.ap >= m.dp
         ? { label: `${m.away} (ML)`, prob: m.ap }
         : { label: "Empate", prob: m.dp };
-  // Si nada llega a 50 %, el resultado más probable del modelo (con su momio si hay).
-  const side = best(sides) ?? sides.find((s) => s.label === fallbackSide.label) ?? fallbackSide;
 
+  let side: PickLeg | undefined;
+  let noPick: PickLeg | undefined;
+  if (sides.length === 0) side = likeliest; // sin momios: solo informativo (sin etiqueta)
+  else {
+    side = choose(sides);
+    if (!side) noPick = sides.find((s) => s.label === likeliest.label) ?? [...sides].sort((a, b) => b.prob - a.prob)[0];
+  }
+
+  const options = [...sides];
   let total: PickLeg | undefined;
+  let totalNoPick: PickLeg | undefined;
   if (dists.total && lines?.total) {
     const { over, under } = lines.total;
     const [fo, fu] = devig(over.odds, under.odds);
-    const options = [
+    const ou = [
       leg(`Más de ${over.line}`, settle(dists.total, -over.line, 1), over.odds, fo),
       leg(`Menos de ${under.line}`, settle(dists.total, under.line, -1), under.odds, fu),
     ];
-    total = best(options, MIN_SAFE_TOTAL) ?? options.sort((a, b) => b.prob - a.prob)[0];
+    options.push(...ou);
+    total = choose(ou);
+    if (!total) totalNoPick = [...ou].sort((a, b) => b.prob - a.prob)[0];
   } else if (dists.total && m.defaultTotal !== undefined) {
     const o = leg(`Más de ${m.defaultTotal}`, settle(dists.total, -m.defaultTotal, 1));
     const u = leg(`Menos de ${m.defaultTotal}`, settle(dists.total, m.defaultTotal, -1));
-    total = o.prob >= u.prob ? o : u;
+    total = o.prob >= u.prob ? o : u; // sin momio: solo informativo
   }
 
-  return { side, total, projTotal: dists.projTotal, provider: lines?.provider };
+  return { side, total, noPick, totalNoPick, options, projTotal: dists.projTotal, provider: lines?.provider };
 }
