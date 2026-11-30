@@ -66,7 +66,7 @@ export type MatchPick = {
 type Dist = Map<number, number>;
 
 const MIN_VALUE_EV = 0.05;
-const MAX_MODEL_GAP = 10;
+const MAX_MODEL_GAP = 8; // igual que el radar 🔭 de lib/picks.ts
 
 // ── Etiquetas 🟢🟡🔴 ────────────────────────────────────
 // Un -170 necesita ganar 63 % para no perder dinero; pedir 66 % deja ~3 puntos

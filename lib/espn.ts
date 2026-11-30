@@ -8,7 +8,15 @@ import "server-only";
 const BASE = "https://site.api.espn.com/apis";
 const TIMEOUT_MS = 10_000;
 
-export type EspnTeam = { id: string; name: string; short: string; logo?: string; score?: string };
+export type EspnTeam = {
+  id: string;
+  name: string;
+  short: string;
+  logo?: string;
+  score?: string;
+  /** Solo fútbol: últimos resultados que da ESPN, p. ej. "DWWLW" (W = ganó, D = empató, L = perdió) */
+  form?: string;
+};
 
 export type EspnEvent = {
   id: string;
@@ -26,6 +34,8 @@ export type EspnEvent = {
   season: string;
   /** Momios de DraftKings que ESPN publica gratis (moneyline, hándicap y total), si hay */
   lines?: EspnLines;
+  /** Pronóstico del clima (sobre todo NFL), p. ej. { text: "Rain", tempF: 38 } */
+  weather?: { text: string; tempF?: number };
 };
 
 /** Un momio americano (-155, +130) con su línea (-3.5, 214.5). */
@@ -62,6 +72,7 @@ function parseTeam(c: Obj): EspnTeam {
     short: str(t.shortDisplayName) || str(t.displayName),
     logo: str(t.logo) || undefined,
     score: str(c.score) || undefined,
+    form: str(c.form) || undefined,
   };
 }
 
@@ -93,9 +104,17 @@ export async function getScoreboard(espnPath: string, dates: string): Promise<Es
       note,
       season: seasonLabel(str(seasonInfo.displayName), str(seasonInfo.year), str(obj(e.season).slug)),
       lines: parseLines(obj(arr(comp.odds)[0])),
+      weather: parseWeather(obj(e.weather)),
     });
   }
   return events;
+}
+
+function parseWeather(w: Obj): EspnEvent["weather"] {
+  const text = str(w.displayValue);
+  if (!text) return undefined;
+  const t = Number(w.temperature);
+  return { text, tempF: Number.isFinite(t) ? t : undefined };
 }
 
 /** "-155" → -155, "+140" → 140, "EVEN" → 100. Cualquier otra cosa → NaN. */

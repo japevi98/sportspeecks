@@ -202,10 +202,17 @@ function MarketLine({ m }: { m: UpcomingMatch }) {
       )}
       {mk.radar && (
         <div
-          className="mt-1 text-xs text-muted italic"
-          title="El modelo ve valor, pero se aleja mucho de lo que dicen las casas. Lo más probable es que el mercado tenga la razón: solo para seguirlo, no para apostar."
+          className="mt-1 rounded bg-card2 px-1.5 py-0.5 text-xs text-muted"
+          title="El modelo y el mercado no coinciden por 8 puntos o más. Casi siempre el mercado sabe algo que el modelo no (bajas, alineación). Revisa las pistas antes de apostar."
         >
-          🔭 Radar: {mk.radar.rec} a {mk.radar.price.toFixed(2)} · el modelo da {Math.round(mk.radar.gap)} pts más que las casas
+          <span className="font-semibold">
+            🔭 Radar: {mk.radar.side} · modelo {mk.radar.model}% vs {mk.source} {mk.radar.market}% (
+            {mk.radar.gap > 0 ? "+" : ""}
+            {Math.round(mk.radar.gap)} pts)
+          </span>
+          {mk.radar.clues.map((c, i) => (
+            <div key={i}>· {c}</div>
+          ))}
         </div>
       )}
     </>

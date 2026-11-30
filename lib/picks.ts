@@ -65,19 +65,23 @@ export type MarketInfo = {
   source: string;
   /** Si el modelo ve valor: el resultado, la mejor cuota, la casa y el EV (0.12 = +12 %) */
   value?: { rec: Recommendation; price: number; book: string; ev: number };
-  /** "Radar": hay EV pero el modelo se aleja más de 10 puntos del mercado. Solo para seguirlo, no para apostar. */
-  radar?: { rec: Recommendation; price: number; book: string; ev: number; gap: number };
+  /**
+   * 🔭 Radar: el modelo (solo) y el mercado difieren 8 puntos o más en algún
+   * resultado. `clues` son los datos que podrían explicarlo (bajas, rotación,
+   * clima, racha) o "Posible error del modelo" si no encontramos nada.
+   */
+  radar?: { side: Recommendation; model: number; market: number; gap: number; clues: string[] };
 };
 
 // Reglas para marcar "valor" 💰 (todas tienen que cumplirse):
 /** EV mínimo (5 %), para no confiar en diferencias chiquitas. */
 const MIN_VALUE_EV = 0.05;
 /**
- * Diferencia máxima entre el modelo y el mercado (10 puntos). Si el modelo se
- * aleja más, casi siempre es porque no sabe algo (lesiones, alineación) y el
- * mercado tiene la razón.
+ * Desde cuántos puntos de diferencia entre el modelo y el mercado se prende el
+ * radar 🔭 (8). Si el modelo se aleja tanto, casi siempre es porque no sabe algo
+ * (lesiones, alineación) y el mercado tiene la razón: ahí no marcamos 💰.
  */
-const MAX_MODEL_GAP = 10;
+const RADAR_GAP = 8;
 
 /** Partido en vivo o terminado. */
 export type FinishedMatch = MatchBase & {
@@ -247,6 +251,9 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         });
       }),
     );
+
+    // Pistas del radar 🔭 (necesitan las alertas de arriba).
+    for (const m of upcoming) if (m.market?.radar) m.market.radar.clues = radarClues(m, events.get(m.id)!, usElo);
 
     cacheLife({ stale: 300, revalidate: 600, expire: 3600 }); // refresca cada ~10 min
     return { ok: true, upcoming, finished: finished.reverse(), updatedAt };
@@ -433,18 +440,65 @@ function marketInfo(
   const marketPct = side === "home" ? hp : side === "draw" ? dp : ap;
   const b = best[side];
   let value: MarketInfo["value"];
-  let radar: MarketInfo["radar"];
   if (b) {
     const ev = expectedValue(finalPct / 100, b.price);
     // La distancia se mide con el modelo SOLO (la final ya trae la mitad del mercado).
     const gap = modelPct - marketPct;
-    if (ev >= MIN_VALUE_EV) {
-      // Cerca del mercado: valor 💰. Muy lejos: solo al radar (poco fiable).
-      if (Math.abs(gap) <= MAX_MODEL_GAP) value = { rec: m.rec, price: b.price, book: b.book, ev };
-      else radar = { rec: m.rec, price: b.price, book: b.book, ev, gap };
+    if (ev >= MIN_VALUE_EV && Math.abs(gap) < RADAR_GAP) value = { rec: m.rec, price: b.price, book: b.book, ev };
+  }
+
+  // Radar: el resultado donde el modelo y el mercado más se separan.
+  const rows: [Recommendation, number, number][] = [
+    ["Local", m.model.hp, hp],
+    ["Visitante", m.model.ap, ap],
+  ];
+  if (m.model.dp > 0) rows.push(["Empate", m.model.dp, dp]);
+  const [rs, rm, rk] = rows.sort((x, y) => Math.abs(y[1] - y[2]) - Math.abs(x[1] - x[2]))[0];
+  const radar: MarketInfo["radar"] =
+    Math.abs(rm - rk) >= RADAR_GAP ? { side: rs, model: rm, market: rk, gap: rm - rk, clues: [] } : undefined;
+
+  return { hp, dp, ap, source, value, radar };
+}
+
+// ── Pistas del radar ──────────────────────────────────
+// La app no puede SABER por qué el modelo y el mercado no coinciden; solo
+// junta los datos que podrían explicarlo.
+
+const WEATHER_ES: [RegExp, string][] = [
+  [/snow|flurr/i, "nieve"],
+  [/thunder|storm/i, "tormenta"],
+  [/rain|shower|drizzle/i, "lluvia"],
+  [/wind/i, "viento"],
+  [/sleet|ice/i, "aguanieve"],
+];
+
+function radarClues(m: UpcomingMatch, e: EspnEvent, usElo: UsRatings | null): string[] {
+  const clues: string[] = [];
+  // 1) Lesiones / rotación (lib/alerts.ts)
+  for (const a of m.alerts) clues.push(`${a.side === "home" ? m.home : m.away}: ${a.text}`);
+  // 2) Clima feo (ESPN lo da casi solo en NFL)
+  if (e.weather) {
+    const bad = WEATHER_ES.find(([re]) => re.test(e.weather!.text));
+    const t = e.weather.tempF;
+    const cold = t !== undefined && t <= 35;
+    if (bad || cold) {
+      const c = t !== undefined ? `, ${Math.round(((t - 32) * 5) / 9)} °C` : "";
+      clues.push(`Clima: ${bad ? bad[1] : "mucho frío"}${c}`);
     }
   }
-  return { hp, dp, ap, source, value, radar };
+  // 3) Racha: 4 o más ganados (o perdidos) de los últimos 5
+  for (const [team, id, name] of [
+    [e.home, e.home.id, m.home],
+    [e.away, e.away.id, m.away],
+  ] as const) {
+    const f = team.form ?? usElo?.form?.[id];
+    if (!f || f.length < 4) continue;
+    const wins = [...f].filter((c) => c === "W" || c === "G").length;
+    const losses = [...f].filter((c) => c === "L" || c === "P").length;
+    if (wins >= 4) clues.push(`Forma: ${name} ganó ${wins} de sus últimos ${f.length}`);
+    else if (losses >= 4) clues.push(`Forma: ${name} perdió ${losses} de sus últimos ${f.length}`);
+  }
+  return clues.length ? clues : ["Posible error del modelo"];
 }
 
 function pickRec(hp: number, dp: number, ap: number): Recommendation {

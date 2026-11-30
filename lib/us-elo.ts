@@ -39,7 +39,13 @@ const SEASONS_BACK = 2;
 const MIN_GAMES = 10;
 
 export type UsGame = { date: string; season: number; homeId: string; awayId: string; hs: number; as: number; neutral: boolean };
-export type UsRatings = { ratings: Record<string, number>; games: Record<string, number>; neutralHome: number };
+export type UsRatings = {
+  ratings: Record<string, number>;
+  games: Record<string, number>;
+  neutralHome: number;
+  /** Últimos 5 resultados de cada equipo, del más viejo al más nuevo ("GGPGG"; G = ganó, P = perdió) */
+  form?: Record<string, string>;
+};
 
 /** Recorre todos los partidos en orden y calcula el Elo de cada equipo. Función pura. */
 export function buildUsRatings(espnPath: string, list: UsGame[]): UsRatings {
@@ -47,6 +53,7 @@ export function buildUsRatings(espnPath: string, list: UsGame[]): UsRatings {
   const r = new Map<string, number>();
   const season = new Map<string, number>();
   const games = new Map<string, number>();
+  const form = new Map<string, string>();
   const get = (id: string, s: number) => {
     if (!r.has(id)) r.set(id, 1500);
     if (season.has(id) && season.get(id) !== s) r.set(id, r.get(id)! - prm.regress * (r.get(id)! - 1500));
@@ -65,8 +72,12 @@ export function buildUsRatings(espnPath: string, list: UsGame[]): UsRatings {
     r.set(g.homeId, rh + change);
     r.set(g.awayId, ra - change);
     for (const id of [g.homeId, g.awayId]) games.set(id, (games.get(id) ?? 0) + 1);
+    if (g.hs !== g.as) {
+      form.set(g.homeId, ((form.get(g.homeId) ?? "") + (g.hs > g.as ? "G" : "P")).slice(-5));
+      form.set(g.awayId, ((form.get(g.awayId) ?? "") + (g.as > g.hs ? "G" : "P")).slice(-5));
+    }
   }
-  return { ratings: Object.fromEntries(r), games: Object.fromEntries(games), neutralHome: prm.home };
+  return { ratings: Object.fromEntries(r), games: Object.fromEntries(games), neutralHome: prm.home, form: Object.fromEntries(form) };
 }
 
 /** Probabilidad (0–1) de que gane el local según Elo, o null si falta historial. */
