@@ -161,11 +161,18 @@ function LegLine({ leg }: { leg: PickLeg }) {
 /** Lo que dicen las casas, y si el modelo ve una apuesta con valor. */
 function MarketLine({ m }: { m: UpcomingMatch }) {
   const mk = m.market!;
-  const pcts = m.dp > 0 ? `${mk.hp}% · ${mk.dp}% · ${mk.ap}%` : `${mk.hp}% · ${mk.ap}%`;
+  const fmt = (p: { hp: number; dp: number; ap: number }) =>
+    m.dp > 0 ? `${p.hp} · ${p.dp} · ${p.ap}` : `${p.hp} · ${p.ap}`;
   return (
     <>
-      <div className="text-xs text-muted" title="Probabilidad que dan las casas de apuestas, sin su margen">
-        Casas ({mk.source}): {pcts}
+      {/* Las 3 opiniones: nuestro modelo, el mercado y la mezcla 50/50 que usan las columnas */}
+      <div
+        className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted tabular-nums"
+        title={`Final = 50 % modelo + 50 % ${mk.source} (sin su margen). Las columnas, la confianza y el pick usan la final.`}
+      >
+        <span>Modelo {fmt(m.model)}</span>
+        <span>· {mk.source} {fmt(mk)}</span>
+        <span className="font-semibold text-text">→ Final {fmt(m)}</span>
       </div>
       {mk.value && (
         <div

@@ -32,13 +32,19 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
   if (up.length > 0) {
     // unnest() convierte listas en filas: así guardamos todos en una sola consulta.
     await sql.query(
-      `INSERT INTO predictions (league_id, event_id, season, kickoff, home, away, hp, dp, ap, rec, confidence, alert)
+      `INSERT INTO predictions (league_id, event_id, season, kickoff, home, away, hp, dp, ap, rec, confidence, alert,
+                               model_hp, model_dp, model_ap, mkt_hp, mkt_dp, mkt_ap, mkt_source)
        SELECT $1, * FROM unnest($2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::text[],
-                                $7::smallint[], $8::smallint[], $9::smallint[], $10::text[], $11::text[], $12::text[])
+                                $7::smallint[], $8::smallint[], $9::smallint[], $10::text[], $11::text[], $12::text[],
+                                $13::smallint[], $14::smallint[], $15::smallint[],
+                                $16::smallint[], $17::smallint[], $18::smallint[], $19::text[])
        ON CONFLICT (league_id, event_id) DO UPDATE SET
          season = EXCLUDED.season, kickoff = EXCLUDED.kickoff, home = EXCLUDED.home, away = EXCLUDED.away,
          hp = EXCLUDED.hp, dp = EXCLUDED.dp, ap = EXCLUDED.ap, rec = EXCLUDED.rec,
-         confidence = EXCLUDED.confidence, alert = EXCLUDED.alert, updated_at = now()
+         confidence = EXCLUDED.confidence, alert = EXCLUDED.alert,
+         model_hp = EXCLUDED.model_hp, model_dp = EXCLUDED.model_dp, model_ap = EXCLUDED.model_ap,
+         mkt_hp = EXCLUDED.mkt_hp, mkt_dp = EXCLUDED.mkt_dp, mkt_ap = EXCLUDED.mkt_ap,
+         mkt_source = EXCLUDED.mkt_source, updated_at = now()
        -- una vez que el partido empezó, la predicción queda congelada
        WHERE predictions.result IS NULL AND predictions.kickoff > now()`,
       [
@@ -58,6 +64,13 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
             ? m.alerts.map((a) => `[${a.level}] ${a.side === "home" ? m.home : m.away}: ${a.text}`).join(" | ")
             : null,
         ),
+        up.map((m) => m.model.hp),
+        up.map((m) => m.model.dp),
+        up.map((m) => m.model.ap),
+        up.map((m) => m.market?.hp ?? null),
+        up.map((m) => m.market?.dp ?? null),
+        up.map((m) => m.market?.ap ?? null),
+        up.map((m) => m.market?.source ?? null),
       ],
     );
   }

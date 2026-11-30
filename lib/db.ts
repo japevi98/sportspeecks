@@ -46,6 +46,14 @@ export function ensureSchema() {
       )`;
     // Columna agregada después: texto de las alertas de alineación/bajas (o NULL si no hubo).
     await sql`ALTER TABLE predictions ADD COLUMN IF NOT EXISTS alert text`;
+    // Desde el 30 nov 2026: hp/dp/ap son la probabilidad FINAL (50 % modelo + 50 % mercado).
+    // Aquí guardamos por separado el modelo solo y el mercado, para comparar su Brier.
+    // En filas viejas quedan vacías (NULL): ahí hp/dp/ap eran solo del modelo.
+    await sql`ALTER TABLE predictions
+      ADD COLUMN IF NOT EXISTS model_hp smallint, ADD COLUMN IF NOT EXISTS model_dp smallint,
+      ADD COLUMN IF NOT EXISTS model_ap smallint, ADD COLUMN IF NOT EXISTS mkt_hp smallint,
+      ADD COLUMN IF NOT EXISTS mkt_dp smallint, ADD COLUMN IF NOT EXISTS mkt_ap smallint,
+      ADD COLUMN IF NOT EXISTS mkt_source text`;
 
     // Tracker de apuestas (Fase 4).
     await sql`
