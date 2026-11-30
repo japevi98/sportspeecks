@@ -11,7 +11,7 @@ import { LoadingTable, Private } from "../../../_components/private";
 import { PropCard } from "./prop-card";
 
 // Página de props de un partido: /partido/nfl/401873087
-// Por ahora NFL y NBA; fútbol y NHL vienen después.
+// NFL, NBA y fútbol; NHL viene después.
 
 // Cache Components pide al menos un ejemplo de [liga]/[id] para preparar la ruta.
 export function generateStaticParams() {
@@ -70,6 +70,10 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
         Mueve la línea para ver cuántas veces la pasó. <b className="text-brand">Verde</b> = over, <b className="text-danger">rojo</b> = under. El
         &quot;estimado&quot; le da más peso a los partidos recientes. Escribe la cuota de tu casa para ver el EV.
       </p>
+
+      {league.kind === "soccer" && (
+        <p className="mb-4 text-xs text-muted">⚽ Solo cuentan los partidos de {league.name} (sin copas). ESPN no da lesionados de fútbol: revisa las alineaciones antes de apostar.</p>
+      )}
 
       <Injuries data={data.injuries.filter((i) => i.status !== "Injured Reserve")} />
 

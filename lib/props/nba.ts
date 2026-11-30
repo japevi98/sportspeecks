@@ -53,7 +53,6 @@ const ROLES: RoleDef[] = [
 ];
 
 export const NBA: SportConfig = {
-  path: "basketball/nba",
   teamProps: TEAM_PROPS,
   roles: ROLES,
   tag: (_roles, avg, pos) => [pos, `${Math.round(avg("minutes"))} min`, `${avg("points").toFixed(1)} pts`].filter(Boolean).join(" · "),

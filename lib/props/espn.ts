@@ -2,7 +2,7 @@ import "server-only";
 import { cacheLife } from "next/cache";
 import { mean, type Prop, type PropGame, type PropKind } from "./stats";
 
-// Motor de props común para todas las ligas de ESPN (NFL, NBA...).
+// Motor de props común para todas las ligas de ESPN (NFL, NBA, fútbol...).
 // De ESPN (gratis) sacamos el boxscore de los últimos 10 partidos de cada
 // equipo: lo que hizo cada jugador y cada equipo. Cada liga solo dice qué
 // props quiere (lib/props/nfl.ts, lib/props/nba.ts).
@@ -43,8 +43,11 @@ export type PlayerPropDef = PropDef<[s: Stats]>;
 export type RoleDef = { role: string; test: (avg: (k: string) => number) => boolean; props: PlayerPropDef[] };
 
 export type SportConfig = {
-  /** Ruta de ESPN, p. ej. "basketball/nba" */
-  path: string;
+  /**
+   * Qué calendarios extra pedir si "ahora" no alcanza para 10 partidos.
+   * Si no se pone: temporada regular de este año y la del año pasado (NFL/NBA).
+   */
+  fallbacks?: (year: number) => { query: string; old: boolean }[];
   teamProps: TeamPropDef[];
   roles: RoleDef[];
   /** Texto corto junto al nombre del jugador (p. ej. "QB, Corredor" o "F · 32 min") */
@@ -120,6 +123,25 @@ async function gameBox(path: string, eventId: string): Promise<GameBox> {
     }
     team.players = [...byId.values()];
   }
+  // Fútbol: los jugadores no vienen en boxscore.players sino en "rosters",
+  // cada uno con su lista de estadísticas { name, value }.
+  for (const r of arr(s.rosters).map(obj)) {
+    const team = teams[str(obj(r.team).id)];
+    if (!team || team.players.length) continue;
+    for (const raw of arr(r.roster).map(obj)) {
+      const ath = obj(raw.athlete);
+      const st: Stats = {};
+      for (const x of arr(raw.stats).map(obj)) {
+        const n = Number(x.value);
+        if (Number.isFinite(n)) st[str(x.name)] = n;
+      }
+      if (!str(ath.id) || !(st.appearances >= 1)) continue; // no entró a la cancha
+      const pos = str(obj(raw.position).abbreviation);
+      st.starter = raw.starter === true ? 1 : 0;
+      st.goalkeeper = pos === "G" ? 1 : 0;
+      team.players.push({ id: str(ath.id), name: str(ath.displayName), pos, s: st });
+    }
+  }
   return { eventId, date: str(comp.date), teams };
 }
 
@@ -135,20 +157,24 @@ async function schedule(path: string, teamId: string, query: string, old: boolea
   const data = await getJson(`${base(path)}/teams/${teamId}/schedule${query}`);
   const games = arr(data.events)
     .map(obj)
-    .filter((e) => [2, 3].includes(Number(obj(e.seasonType).type) || 2)) // sin pretemporada
+    .filter((e) => Number(obj(e.seasonType).type) !== 1) // sin pretemporada
     .filter((e) => str(obj(obj(obj(arr(e.competitions)[0]).status).type).state) === "post")
     .map((e) => ({ id: str(e.id), date: str(e.date) }));
   return { year: Number(obj(data.season).year) || new Date().getUTCFullYear(), games };
 }
 
-async function lastGames(path: string, teamId: string) {
-  // 1) lo que ESPN considera "ahora"; 2) temporada regular de este año; 3) la anterior.
+const US_FALLBACKS = (year: number) => [
+  { query: `?season=${year}&seasontype=2`, old: false },
+  { query: `?season=${year - 1}&seasontype=2`, old: true },
+];
+
+async function lastGames(cfg: SportConfig, path: string, teamId: string) {
+  // 1) lo que ESPN considera "ahora"; 2) si no alcanza, temporadas anteriores.
   const now = await schedule(path, teamId, "", false);
   const seen = new Map(now.games.map((g) => [g.id, g]));
-  const more = [`?season=${now.year}&seasontype=2`, `?season=${now.year - 1}&seasontype=2`];
-  for (const [i, q] of more.entries()) {
+  for (const { query, old } of (cfg.fallbacks ?? US_FALLBACKS)(now.year)) {
     if (seen.size >= LAST_N) break;
-    const s = await schedule(path, teamId, q, i === 1).catch(() => null);
+    const s = await schedule(path, teamId, query, old).catch(() => null);
     for (const g of s?.games ?? []) seen.set(g.id, g);
   }
   const ids = [...seen.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, LAST_N).map((g) => g.id);
@@ -212,8 +238,8 @@ function buildTeam(cfg: SportConfig, teamId: string, abbr: string, name: string,
 }
 
 /** Todo lo de un partido por jugarse: props de los dos equipos y lesionados. */
-export async function buildMatchProps(cfg: SportConfig, eventId: string): Promise<MatchProps> {
-  const s = await getJson(`${base(cfg.path)}/summary?event=${eventId}`);
+export async function buildMatchProps(cfg: SportConfig, path: string, eventId: string): Promise<MatchProps> {
+  const s = await getJson(`${base(path)}/summary?event=${eventId}`);
   const comp = obj(arr(obj(s.header).competitions)[0]);
   const comps = arr(comp.competitors).map(obj);
   const h = comps.find((c) => c.homeAway === "home"), a = comps.find((c) => c.homeAway === "away");
@@ -233,7 +259,7 @@ export async function buildMatchProps(cfg: SportConfig, eventId: string): Promis
     return { id: str(t.id) || str(c.id), abbr: str(t.abbreviation), name: str(t.displayName), logo: str(arr(t.logos).map(obj)[0]?.href) || str(t.logo) || undefined };
   };
   const ht = team(h), at = team(a);
-  const [hb, ab] = await Promise.all([lastGames(cfg.path, ht.id), lastGames(cfg.path, at.id)]);
+  const [hb, ab] = await Promise.all([lastGames(cfg, path, ht.id), lastGames(cfg, path, at.id)]);
   return {
     ok: true,
     date: str(comp.date),

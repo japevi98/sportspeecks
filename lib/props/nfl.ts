@@ -87,7 +87,6 @@ const ROLES: RoleDef[] = [
 ];
 
 export const NFL: SportConfig = {
-  path: "football/nfl",
   teamProps: TEAM_PROPS,
   roles: ROLES,
   tag: (roles) => roles.filter((r) => r !== "Anota TD").join(", "),
