@@ -22,6 +22,8 @@ export type Prop = {
   step?: number;
   /** Desviación mínima como fracción del promedio (si no, 0.35). Más chica = curva más angosta. */
   minCv?: number;
+  /** true = los partidos en la misma condición (local/visita) que hoy pesan el doble (córners) */
+  venue?: boolean;
   /** Últimos partidos, del más reciente al más viejo */
   games: PropGame[];
   /** Momios de DraftKings (vía ESPN), si ya salieron para este partido */
@@ -48,7 +50,7 @@ const toDecimal = (a: number) => (a > 0 ? 1 + a / 100 : 1 + 100 / Math.abs(a));
  * líneas alternativas de Over), las que el modelo ve con ≥ 55 %, y de esas la
  * de mejor EV. "value" = EV ≥ 5 % sin alejarse más de 12 puntos de la casa.
  */
-export function bestBookPick(values: number[], kind: PropKind, book: BookLine, minCv = 0.35): BookPick | null {
+export function bestBookPick(values: number[], kind: PropKind, book: BookLine, minCv = 0.35, mult?: number[]): BookPick | null {
   if (values.length < 3) return null;
   const options: Omit<BookPick, "prob" | "ev" | "value">[] = [];
   if (book.line !== undefined && book.over !== undefined) options.push({ side: "over", line: book.line, odds: book.over });
@@ -57,7 +59,7 @@ export function bestBookPick(values: number[], kind: PropKind, book: BookLine, m
   // Solo momios entre -250 y +250: en los extremos el modelo es poco fiable
   // (con 10 partidos no sabe bien qué tan raro es un 5 % o un 95 %) y un -700 paga casi nada.
   const scored = options.filter((o) => Math.abs(o.odds) <= 250).map((o) => {
-    const pOver = overProbability(values, o.line, kind, minCv)!;
+    const pOver = overProbability(values, o.line, kind, minCv, mult)!;
     const prob = o.side === "over" ? pOver : 1 - pOver;
     const dec = toDecimal(o.odds);
     const ev = prob * dec - 1;
@@ -73,6 +75,16 @@ export function bookOdds(book: BookLine | undefined, line: number, side: "over" 
   if (!book) return undefined;
   if (book.line === line) return side === "over" ? book.over : book.under;
   return side === "over" ? book.alts.find((a) => a.line === line)?.odds : undefined;
+}
+
+/**
+ * Córners: los partidos en la misma condición que hoy (local si hoy juega de
+ * local, visita si de visita) pesan el doble. Es una mezcla del promedio
+ * local/visita con el general: con solo ~5 partidos de cada lado, usar nada
+ * más esos sería muy ruidoso.
+ */
+export function venueWeights(games: PropGame[], isHome: boolean) {
+  return games.map((g) => (g.home === isHome ? 2 : 1));
 }
 
 export function mean(xs: number[]) {
@@ -127,14 +139,14 @@ export type PropPick = {
  * gratis de momios de props), así que damos: la línea justa y hasta dónde el
  * Over o el Under siguen siendo ≥ 65 %. Con eso comparas contra tu casa.
  */
-export function modelLines(values: number[], kind: PropKind, minCv = 0.35): PropPick | null {
+export function modelLines(values: number[], kind: PropKind, minCv = 0.35, mult?: number[]): PropPick | null {
   if (values.length < 3) return null; // con menos de 3 partidos no opinamos
-  if (kind === "yesno") return { fair: 0.5, yes: Math.round((overProbability(values, 0.5, kind)! ) * 100) };
+  if (kind === "yesno") return { fair: 0.5, yes: Math.round(overProbability(values, 0.5, kind, minCv, mult)! * 100) };
   const top = Math.ceil(Math.max(...values) * 1.5) + 1;
   let fair = 0.5, bestGap = Infinity;
   let over: PropPick["over"], under: PropPick["under"];
   for (let l = 0.5; l <= top; l += 1) {
-    const p = overProbability(values, l, kind, minCv)!;
+    const p = overProbability(values, l, kind, minCv, mult)!;
     if (Math.abs(p - 0.5) < bestGap) { bestGap = Math.abs(p - 0.5); fair = l; }
     if (p >= PROP_PICK_MIN) over = { line: l, prob: Math.round(p * 100) };
     if (!under && 1 - p >= PROP_PICK_MIN) under = { line: l, prob: Math.round((1 - p) * 100) };
@@ -150,10 +162,10 @@ export function modelLines(values: number[], kind: PropKind, minCv = 0.35): Prop
  * - Sí/no: cuántas veces pasó, con un empujoncito hacia 50 % si hay pocos partidos.
  * Los partidos recientes pesan un poco más.
  */
-export function overProbability(values: number[], line: number, kind: PropKind, minCv = 0.35) {
+export function overProbability(values: number[], line: number, kind: PropKind, minCv = 0.35, mult?: number[]) {
   if (!values.length) return null;
-  // Pesos: el más reciente vale 1, el siguiente 0.93, 0.86...
-  const w = values.map((_, i) => Math.pow(0.93, i));
+  // Pesos: el más reciente vale 1, el siguiente 0.93, 0.86... (× mult, si lo hay)
+  const w = values.map((_, i) => Math.pow(0.93, i) * (mult?.[i] ?? 1));
   const sw = w.reduce((s, x) => s + x, 0);
   if (kind === "yesno") return (values.reduce((s, x, i) => s + (x > line ? w[i] : 0), 0) + 0.5) / (sw + 1);
   const avg = values.reduce((s, x, i) => s + x * w[i], 0) / sw;

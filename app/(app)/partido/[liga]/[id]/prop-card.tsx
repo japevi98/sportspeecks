@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { expectedValue, parseOdds } from "@/lib/odds";
-import { bestBookPick, bookOdds, defaultLine, mean, modelLines, overProbability, type Prop } from "@/lib/props/stats";
+import { bestBookPick, bookOdds, defaultLine, mean, modelLines, overProbability, venueWeights, type Prop } from "@/lib/props/stats";
 
 const fmtOdds = (o: number) => (o > 0 ? `+${o}` : `${o}`);
 
@@ -25,8 +25,10 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
     filter === "local" ? g.home : filter === "visita" ? !g.home : filter === "rival" ? g.opp === rival : true,
   );
   const values = games.map((g) => g.value);
+  // Córners con "Todos": los partidos de local (o de visita, según hoy) pesan el doble.
+  const mult = prop.venue && filter === "todos" ? venueWeights(games, isHome) : undefined;
   const overs = values.filter((v) => v > line).length;
-  const pOver = overProbability(values, line, prop.kind, prop.minCv);
+  const pOver = overProbability(values, line, prop.kind, prop.minCv, mult);
   const pSide = pOver === null ? null : side === "over" ? pOver : 1 - pOver;
   // Momio: el que escribas tú; si no escribes nada, el de DraftKings para esa línea (si hay).
   const autoOdds = bookOdds(prop.book, line, side);
@@ -34,8 +36,13 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
   const ev = odds && pSide !== null ? expectedValue(pSide, odds) : null;
   // ¿DraftKings ya puso momios? (al principio a veces solo publica la línea)
   const hasOdds = Boolean(prop.book && (prop.book.over !== undefined || prop.book.alts.length));
-  const bookPick = hasOdds ? bestBookPick(values, prop.kind, prop.book!, prop.minCv) : null;
-  const pick = hasOdds ? null : modelLines(values, prop.kind, prop.minCv);
+  const bookPick = hasOdds ? bestBookPick(values, prop.kind, prop.book!, prop.minCv, mult) : null;
+  const pick = hasOdds ? null : modelLines(values, prop.kind, prop.minCv, mult);
+  // Promedio de local y de visita (solo para córners)
+  const venueAvg = (home: boolean) => {
+    const v = all.filter((g) => g.home === home).map((g) => g.value);
+    return v.length ? mean(v).toFixed(1) : "—";
+  };
   const choose = (l: number, s: "over" | "under") => {
     setLine(l);
     setSide(s);
@@ -52,6 +59,11 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
         <div className="text-sm font-semibold">{prop.label}</div>
         <div className="text-right text-xs text-muted">
           {yesno ? `${Math.round(mean(values) * 100)}% de las veces` : `Prom. ${mean(values).toFixed(1)}`}
+          {prop.venue && (
+            <div title={`El modelo le da el doble de peso a sus partidos de ${isHome ? "local" : "visita"}, porque hoy juega así`}>
+              Local {venueAvg(true)} · Visita {venueAvg(false)}
+            </div>
+          )}
         </div>
       </div>
 

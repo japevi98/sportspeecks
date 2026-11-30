@@ -43,6 +43,14 @@ export type PickLeg = {
   grade?: PickGrade;
   /** Solo en 🟡: el momio americano a partir del cual sí valdría (p. ej. -170) */
   valeSi?: number;
+  /** Tipo de apuesta: moneyline, hándicap o total */
+  market?: "ml" | "spread" | "total";
+  /** De qué equipo es (ML y hándicap) */
+  team?: "home" | "away";
+  /** La línea (-1.5, +6.5, 214.5) */
+  line?: number;
+  /** Si una regla la bloquea: el porqué (nunca sale como pick ni en el parlay) */
+  blocked?: string;
 };
 
 export type MatchPick = {
@@ -248,7 +256,8 @@ const fmtLine = (l: number) => (l > 0 ? `+${l}` : `${l}`);
  * 🟢 con mejor EV (si empatan en EV, la Derecha antes que la de parlay);
  * si no hay 🟢, el 🟡 más probable. Nunca un 🔴.
  */
-function choose(options: PickLeg[]): PickLeg | undefined {
+function choose(all: PickLeg[], includeBlocked = false): PickLeg | undefined {
+  const options = includeBlocked ? all : all.filter((o) => !o.blocked); // las reglas de Arturo mandan
   const greens = options.filter(isGreen).sort((a, b) => b.ev! - a.ev!);
   if (greens.length) return greens[0];
   return options.filter((o) => o.grade === "caro").sort((a, b) => b.prob - a.prob)[0];
@@ -265,30 +274,70 @@ export type PickInput = {
   lines?: EspnLines;
   /** Línea de over/under por defecto cuando no hay momios (2.5 en fútbol) */
   defaultTotal?: number;
+  /** % de ganar que da el mercado (Pinnacle sin margen), para saber quién es "grande" */
+  marketWin?: { home: number; away: number };
+  /** Reglas extra de cada liga (ver applyRules) */
+  rules?: PickRules;
 };
+
+export type PickRules = {
+  /** NFL: no recomendar el ML de un underdog solo por el EV del modelo */
+  noUnderdogMl?: boolean;
+  /** NBA: totales solo con confianza Alta (este % o más) */
+  totalMinProb?: number;
+  /** Fútbol: +hándicap contra un grande (≥ 65 % en el mercado) solo con alineaciones confirmadas */
+  bigFavNeedsLineup?: boolean;
+  /** ¿Ya salieron las alineaciones de los dos equipos? */
+  lineupConfirmed?: boolean;
+};
+
+/** "Grande" = el mercado le da 65 % o más de ganar (definición de Arturo). */
+export const BIG_FAVORITE = 65;
+
+/**
+ * Reglas de Arturo. No borran la opción: la marcan como bloqueada (con el
+ * porqué) para que nunca salga como pick ni en el parlay.
+ */
+function applyRules(legs: PickLeg[], m: PickInput, win: { home: number; away: number } | undefined) {
+  const r = m.rules ?? {};
+  for (const l of legs) {
+    if (r.noUnderdogMl && l.market === "ml" && l.team && win && win[l.team] < 50)
+      l.blocked = "NFL: no se recomienda el ML de un underdog solo por el modelo";
+    if (r.totalMinProb !== undefined && l.market === "total" && l.prob < r.totalMinProb)
+      l.blocked = `Totales de NBA solo con confianza Alta (${r.totalMinProb} % o más)`;
+    if (r.bigFavNeedsLineup && !r.lineupConfirmed && l.market === "spread" && l.team && (l.line ?? 0) > 0 && win) {
+      const rival = l.team === "home" ? win.away : win.home;
+      if (rival >= BIG_FAVORITE) l.blocked = "+hándicap contra un grande: espera a que salgan las alineaciones";
+    }
+  }
+}
 
 export function buildPick(m: PickInput): MatchPick {
   const { lines, dists } = m;
   const sides: PickLeg[] = [];
+  // Quién es grande: el % de Pinnacle; si no hay, el de DraftKings sin margen.
+  let win = m.marketWin;
 
   if (lines?.ml) {
     const { home, away, draw } = lines.ml;
     const [fh, fa, fd] = draw !== undefined ? devig(home, away, draw) : devig(home, away);
-    const asLeg = (label: string, p: number, odds: number, market: number) => {
+    win ??= { home: fh * 100, away: fa * 100 };
+    const asLeg = (label: string, p: number, odds: number, market: number, team?: "home" | "away") => {
       const r = { win: p / 100, push: 0, lose: 1 - p / 100 };
-      return leg(label, r, odds, market);
+      return { ...leg(label, r, odds, market), market: "ml" as const, team };
     };
-    sides.push(asLeg(`${m.home} (ML)`, m.hp, home, fh), asLeg(`${m.away} (ML)`, m.ap, away, fa));
+    sides.push(asLeg(`${m.home} (ML)`, m.hp, home, fh, "home"), asLeg(`${m.away} (ML)`, m.ap, away, fa, "away"));
     if (draw !== undefined && fd !== undefined && m.dp > 0) sides.push(asLeg("Empate", m.dp, draw, fd));
   }
   if (lines?.spread) {
     const { home, away } = lines.spread;
     const [fh, fa] = devig(home.odds, away.odds);
     sides.push(
-      leg(`${m.home} ${fmtLine(home.line)}`, settle(dists.margin, home.line, 1), home.odds, fh),
-      leg(`${m.away} ${fmtLine(away.line)}`, settle(dists.margin, away.line, -1), away.odds, fa),
+      { ...leg(`${m.home} ${fmtLine(home.line)}`, settle(dists.margin, home.line, 1), home.odds, fh), market: "spread", team: "home", line: home.line },
+      { ...leg(`${m.away} ${fmtLine(away.line)}`, settle(dists.margin, away.line, -1), away.odds, fa), market: "spread", team: "away", line: away.line },
     );
   }
+  applyRules(sides, m, win);
 
   // Lo más probable según la probabilidad final (por si no hay pick).
   const likeliest: PickLeg =
@@ -303,7 +352,8 @@ export function buildPick(m: PickInput): MatchPick {
   if (sides.length === 0) side = likeliest; // sin momios: solo informativo (sin etiqueta)
   else {
     side = choose(sides);
-    if (!side) noPick = sides.find((s) => s.label === likeliest.label) ?? [...sides].sort((a, b) => b.prob - a.prob)[0];
+    // Sin pick: si una regla bloqueó el que hubiera salido, mostramos ese (con el porqué); si no, lo más probable.
+    if (!side) noPick = choose(sides, true) ?? sides.find((s) => s.label === likeliest.label) ?? [...sides].sort((a, b) => b.prob - a.prob)[0];
   }
 
   const options = [...sides];
@@ -312,13 +362,14 @@ export function buildPick(m: PickInput): MatchPick {
   if (dists.total && lines?.total) {
     const { over, under } = lines.total;
     const [fo, fu] = devig(over.odds, under.odds);
-    const ou = [
-      leg(`Más de ${over.line}`, settle(dists.total, -over.line, 1), over.odds, fo),
-      leg(`Menos de ${under.line}`, settle(dists.total, under.line, -1), under.odds, fu),
+    const ou: PickLeg[] = [
+      { ...leg(`Más de ${over.line}`, settle(dists.total, -over.line, 1), over.odds, fo), market: "total", line: over.line },
+      { ...leg(`Menos de ${under.line}`, settle(dists.total, under.line, -1), under.odds, fu), market: "total", line: under.line },
     ];
+    applyRules(ou, m, win);
     options.push(...ou);
     total = choose(ou);
-    if (!total) totalNoPick = [...ou].sort((a, b) => b.prob - a.prob)[0];
+    if (!total) totalNoPick = choose(ou, true) ?? [...ou].sort((a, b) => b.prob - a.prob)[0];
   } else if (dists.total && m.defaultTotal !== undefined) {
     const o = leg(`Más de ${m.defaultTotal}`, settle(dists.total, -m.defaultTotal, 1));
     const u = leg(`Menos de ${m.defaultTotal}`, settle(dists.total, m.defaultTotal, -1));

@@ -169,9 +169,13 @@ function LegLine({ leg }: { leg: PickLeg }) {
 
 /** Cuando nada es 🟢 ni 🟡: "sin pick", y la opción más probable solo como dato. */
 function NoPickLine({ leg }: { leg: PickLeg }) {
+  // ¿Hubiera sido 🟢/🟡 si no fuera por una regla?
+  const ruled = Boolean(leg.blocked && leg.grade && leg.grade !== "no");
   return (
     <div className="text-xs text-muted" title={GRADE.no.tip}>
-      🔴 Sin pick · lo más probable: {leg.label} {leg.prob}%{leg.odds !== undefined && <> a {fmtOdds(leg.odds)}</>}
+      {ruled ? "🚫 Sin pick · sería" : "🔴 Sin pick · lo más probable:"} {leg.label} {leg.prob}%
+      {leg.odds !== undefined && <> a {fmtOdds(leg.odds)}</>}
+      {ruled && <div>Regla: {leg.blocked}</div>}
     </div>
   );
 }

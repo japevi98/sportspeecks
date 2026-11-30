@@ -38,7 +38,7 @@ export type PlayerGame = { id: string; name: string; pos: string; s: Stats };
 export type TeamSide = { abbr: string; home: boolean; stats: Stats; periods: number[]; players: PlayerGame[] };
 type GameBox = { eventId: string; date: string; teams: Record<string, TeamSide> };
 
-type PropDef<A extends unknown[]> = { id: string; label: string; kind: PropKind; step?: number; minCv?: number; get: (...a: A) => number };
+type PropDef<A extends unknown[]> = { id: string; label: string; kind: PropKind; step?: number; minCv?: number; venue?: boolean; get: (...a: A) => number };
 export type TeamPropDef = PropDef<[me: TeamSide, opp: TeamSide]>;
 export type PlayerPropDef = PropDef<[s: Stats]>;
 /** Un rol de jugador (QB, Receptor...). `test` decide si lo tiene, con su promedio por partido. */
@@ -196,7 +196,11 @@ function buildTeam(cfg: SportConfig, teamId: string, abbr: string, name: string,
   const games = boxes.filter((b) => b.teams[teamId]);
   const oppOf = (b: GameBox) => Object.entries(b.teams).find(([id]) => id !== teamId)?.[1] ?? EMPTY;
   const info = (b: GameBox): Omit<PropGame, "value"> => ({ eventId: b.eventId, date: b.date, opp: oppOf(b).abbr, home: b.teams[teamId].home });
-  const extra = (d: { step?: number; minCv?: number }) => ({ ...(d.step ? { step: d.step } : {}), ...(d.minCv ? { minCv: d.minCv } : {}) });
+  const extra = (d: { step?: number; minCv?: number; venue?: boolean }) => ({
+    ...(d.step ? { step: d.step } : {}),
+    ...(d.minCv ? { minCv: d.minCv } : {}),
+    ...(d.venue ? { venue: true } : {}),
+  });
 
   // Equipo
   const teamProps: Prop[] = cfg.teamProps.map((tp) => ({

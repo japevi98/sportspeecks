@@ -145,6 +145,21 @@ async function usInjuryAlerts(espnPath: string, eventId: string, homeId: string)
   return alerts;
 }
 
+/**
+ * Fútbol: ¿ya salieron las dos alineaciones (11 titulares cada equipo)?
+ * Sale ~1 hora antes del partido. Lo usa la regla "+hándicap contra un grande
+ * solo con rotación confirmada" (lib/bet-pick.ts).
+ */
+export async function lineupsConfirmed(args: { eventId: string; kickoff: string; homeId: string; awayId: string }) {
+  if ((Date.parse(args.kickoff) - Date.now()) / 60_000 > LINEUP_WINDOW_MIN) return false;
+  try {
+    const [h, a] = await Promise.all([startersIn(args.eventId, args.homeId, false), startersIn(args.eventId, args.awayId, false)]);
+    return h.length >= 11 && a.length >= 11;
+  } catch {
+    return false;
+  }
+}
+
 // ── Punto de entrada ───────────────────────────────────
 
 export async function getMatchAlerts(args: {

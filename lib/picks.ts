@@ -1,6 +1,6 @@
 import "server-only";
 import { cacheLife } from "next/cache";
-import { getMatchAlerts, type Alert } from "./alerts";
+import { getMatchAlerts, lineupsConfirmed, type Alert } from "./alerts";
 import { getClubRatings, predictClub, type ClubRatings } from "./club-elo";
 import { getUsRatings, predictUsElo, type UsRatings } from "./us-elo";
 import { findMarket, getMarketOdds, type Side } from "./market";
@@ -218,6 +218,22 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
       }
     }
 
+    // Alertas de alineación/bajas, todas en paralelo. En fútbol, también si ya
+    // salieron las alineaciones (lo usa la regla del +hándicap contra un grande).
+    const lineups = new Map<string, boolean>();
+    await Promise.all(
+      upcoming.map(async (m) => {
+        const e = events.get(m.id)!;
+        const args = { eventId: m.id, kickoff: m.kickoff, homeId: e.home.id, awayId: e.away.id };
+        const [alerts, lineup] = await Promise.all([
+          getMatchAlerts({ kind: league.kind, espnPath: league.espn, ...args }),
+          league.kind === "soccer" ? lineupsConfirmed(args) : false,
+        ]);
+        m.alerts = alerts;
+        lineups.set(m.id, lineup);
+      }),
+    );
+
     // Cuotas de las casas (solo si hay partidos en los próximos días, para no gastar consultas).
     const odds = upcoming.some((m) => m.soon)
       ? await getMarketOdds(league.espn).catch((err) => {
@@ -231,26 +247,11 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
       const mk = findMarket(odds, e.home.name, e.away.name, m.kickoff) ?? draftKingsMarket(e);
       if (mk) {
         blendWithMarket(m, mk.fair);
-        m.market = marketInfo(m, mk.fair, mk.best, mk.source);
+        m.market = marketInfo(m, mk.fair, mk.best, mk.source, league);
       }
       // El pick recomendado se arma con la probabilidad FINAL.
-      m.pick = buildMatchPick(league, m, pickCtx.get(m.id)!, e);
+      m.pick = buildMatchPick(league, m, pickCtx.get(m.id)!, e, lineups.get(m.id) ?? false);
     }
-
-    // Alertas de alineación/bajas, todas en paralelo.
-    await Promise.all(
-      upcoming.map(async (m) => {
-        const e = events.get(m.id)!;
-        m.alerts = await getMatchAlerts({
-          kind: league.kind,
-          espnPath: league.espn,
-          eventId: m.id,
-          kickoff: m.kickoff,
-          homeId: e.home.id,
-          awayId: e.away.id,
-        });
-      }),
-    );
 
     // Pistas del radar 🔭 (necesitan las alertas de arriba).
     for (const m of upcoming) if (m.market?.radar) m.market.radar.clues = radarClues(m, events.get(m.id)!, usElo);
@@ -345,7 +346,7 @@ type PickCtx =
   | { kind: "us"; projTotal?: number };
 
 /** Pick recomendado (ML/hándicap + over/under) con la probabilidad final del partido. */
-function buildMatchPick(league: League, m: UpcomingMatch, ctx: PickCtx, e: EspnEvent): MatchPick {
+function buildMatchPick(league: League, m: UpcomingMatch, ctx: PickCtx, e: EspnEvent, lineupConfirmed: boolean): MatchPick {
   const dists =
     ctx.kind === "soccer"
       ? soccerDists(ctx.xgHome, ctx.xgAway, m.hp, m.dp, m.ap)
@@ -359,6 +360,13 @@ function buildMatchPick(league: League, m: UpcomingMatch, ctx: PickCtx, e: EspnE
     dists,
     lines: e.lines,
     defaultTotal: ctx.kind === "soccer" ? 2.5 : undefined,
+    marketWin: m.market ? { home: m.market.hp, away: m.market.ap } : undefined,
+    rules: {
+      noUnderdogMl: league.espn === "football/nfl",
+      totalMinProb: league.espn === "basketball/nba" ? 65 : undefined,
+      bigFavNeedsLineup: league.kind === "soccer",
+      lineupConfirmed,
+    },
   });
 }
 
@@ -429,6 +437,7 @@ function marketInfo(
   fair: Partial<Record<Side, number>>,
   best: Partial<Record<Side, { price: number; book: string }>>,
   source: string,
+  league: League,
 ): MarketInfo {
   let hp: number, dp = 0, ap: number;
   if (fair.draw !== undefined) [hp, dp, ap] = toPercents([fair.home ?? 0, fair.draw, fair.away ?? 0]);
@@ -444,7 +453,9 @@ function marketInfo(
     const ev = expectedValue(finalPct / 100, b.price);
     // La distancia se mide con el modelo SOLO (la final ya trae la mitad del mercado).
     const gap = modelPct - marketPct;
-    if (ev >= MIN_VALUE_EV && Math.abs(gap) < RADAR_GAP) value = { rec: m.rec, price: b.price, book: b.book, ev };
+    // Regla NFL: nunca marcar 💰 a un underdog (menos de 50 % en el mercado) solo por el EV del modelo.
+    const nflDog = league.espn === "football/nfl" && marketPct < 50;
+    if (ev >= MIN_VALUE_EV && Math.abs(gap) < RADAR_GAP && !nflDog) value = { rec: m.rec, price: b.price, book: b.book, ev };
   }
 
   // Radar: el resultado donde el modelo y el mercado más se separan.

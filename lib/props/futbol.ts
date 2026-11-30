@@ -18,8 +18,10 @@ const TEAM_PROPS: TeamPropDef[] = [
   { id: "allowed", label: "Goles recibidos", kind: "count", get: (_m, o) => goals(o) },
   { id: "btts", label: "Ambos anotan", kind: "yesno", get: (m, o) => (goals(m) > 0 && goals(o) > 0 ? 1 : 0) },
   { id: "h1total", label: "Goles 1er tiempo (los dos)", kind: "count", get: (m, o) => firstHalf(m) + firstHalf(o) },
-  { id: "corners", label: "Corners del equipo", kind: "count", get: (m) => v(m.stats, "wonCorners") },
-  { id: "cornersTotal", label: "Corners totales del partido", kind: "count", get: (m, o) => v(m.stats, "wonCorners") + v(o.stats, "wonCorners") },
+  // venue: los córners cambian mucho de local a visita, así que los partidos en
+  // la misma condición (local o visita) pesan el doble (ver venueWeights).
+  { id: "corners", label: "Corners del equipo", kind: "count", venue: true, get: (m) => v(m.stats, "wonCorners") },
+  { id: "cornersTotal", label: "Corners totales del partido", kind: "count", venue: true, get: (m, o) => v(m.stats, "wonCorners") + v(o.stats, "wonCorners") },
   { id: "shots", label: "Tiros (remates)", kind: "count", get: (m) => v(m.stats, "totalShots") },
   { id: "sot", label: "Tiros a puerta", kind: "count", get: (m) => v(m.stats, "shotsOnTarget") },
   { id: "shotsAllowed", label: "Tiros permitidos", kind: "count", get: (_m, o) => v(o.stats, "totalShots") },
