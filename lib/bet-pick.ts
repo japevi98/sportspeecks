@@ -281,7 +281,7 @@ export type PickInput = {
 };
 
 export type PickRules = {
-  /** NFL: no recomendar el ML de un underdog solo por el EV del modelo */
+  /** NFL: ML de un underdog solo con seguridad (prob. final ≥ 66 %), nunca solo por EV */
   noUnderdogMl?: boolean;
   /** NBA: totales solo con confianza Alta (este % o más) */
   totalMinProb?: number;
@@ -301,8 +301,10 @@ export const BIG_FAVORITE = 65;
 function applyRules(legs: PickLeg[], m: PickInput, win: { home: number; away: number } | undefined) {
   const r = m.rules ?? {};
   for (const l of legs) {
-    if (r.noUnderdogMl && l.market === "ml" && l.team && win && win[l.team] < 50)
-      l.blocked = "NFL: no se recomienda el ML de un underdog solo por el modelo";
+    // Un underdog SÍ puede salir si tiene seguridad (prob. final ≥ 66 %, la de 🟢/🟡);
+    // lo que no vale es recomendarlo solo porque el EV/edge del modelo se ve bonito.
+    if (r.noUnderdogMl && l.market === "ml" && l.team && win && win[l.team] < 50 && l.prob < STRAIGHT.prob)
+      l.blocked = "NFL: ML de underdog solo con seguridad (≥ 66 %), no por EV";
     if (r.totalMinProb !== undefined && l.market === "total" && l.prob < r.totalMinProb)
       l.blocked = `Totales de NBA solo con confianza Alta (${r.totalMinProb} % o más)`;
     if (r.bigFavNeedsLineup && !r.lineupConfirmed && l.market === "spread" && l.team && (l.line ?? 0) > 0 && win) {
