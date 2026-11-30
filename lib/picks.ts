@@ -4,6 +4,7 @@ import { getMatchAlerts, type Alert } from "./alerts";
 import { getClubRatings, predictClub, type ClubRatings } from "./club-elo";
 import { getUsRatings, predictUsElo, type UsRatings } from "./us-elo";
 import { findMarket, getMarketOdds, type Side } from "./market";
+import { buildPick, soccerDists, usDists, type MatchPick } from "./bet-pick";
 import { expectedValue } from "./odds";
 import { getScoreboard, getStandings, type EspnEvent } from "./espn";
 import { getLeague, TIME_ZONE, type League } from "./leagues";
@@ -45,6 +46,8 @@ export type UpcomingMatch = MatchBase & {
   alerts: Alert[];
   /** Lo que dicen las casas de apuestas (ver lib/market.ts), si hay clave y cuotas */
   market?: MarketInfo;
+  /** Pick recomendado: mejor apuesta de resultado + over/under (ver lib/bet-pick.ts) */
+  pick?: MatchPick;
 };
 
 export type MarketInfo = {
@@ -275,6 +278,16 @@ function predict(
       ? `Elo ${Math.round(clubElo!.ratings[e.home.id])} – ${Math.round(clubElo!.ratings[e.away.id])}`
       : "Modelo de tabla";
     const xg = `${source} · Goles esperados ${p.xgHome.toFixed(1)} – ${p.xgAway.toFixed(1)} · Más de 2.5: ${Math.round(p.over25 * 100)}%`;
+    const pick = buildPick({
+      home: base.home,
+      away: base.away,
+      hp,
+      dp,
+      ap,
+      dists: soccerDists(p.xgHome, p.xgAway, hp, dp, ap),
+      lines: e.lines,
+      defaultTotal: 2.5,
+    });
     return {
       ...base,
       note: base.note ? `${base.note} · ${xg}` : xg,
@@ -284,6 +297,7 @@ function predict(
       ap,
       rec: pickRec(hp, dp, ap),
       over25: Math.round(p.over25 * 100),
+      pick,
     };
   }
 
@@ -294,7 +308,36 @@ function predict(
   const source = elo !== null && elo !== undefined
     ? `Elo ${Math.round(usElo!.ratings[e.home.id])} – ${Math.round(usElo!.ratings[e.away.id])}`
     : "Modelo de tabla";
-  return { ...base, note: base.note ? `${base.note} · ${source}` : source, status: "scheduled", hp, dp: 0, ap, rec: pickRec(hp, 0, ap) };
+  const pick = buildPick({
+    home: base.home,
+    away: base.away,
+    hp,
+    dp: 0,
+    ap,
+    dists: usDists(league.espn, pHome, expectedTotal(standingsList, h, a)),
+    lines: e.lines,
+  });
+  return { ...base, note: base.note ? `${base.note} · ${source}` : source, status: "scheduled", hp, dp: 0, ap, rec: pickRec(hp, 0, ap), pick };
+}
+
+/**
+ * Puntos (o goles) totales esperados en NBA/NFL/NHL, con la tabla:
+ * lo que mete el local y le meten a la visita, y al revés, promediado.
+ * A inicio de temporada se jala hacia el promedio de la liga (5 partidos "imaginarios").
+ */
+function expectedTotal(
+  standingsList: [string, { gp: number; pf: number; pa: number }][],
+  h: { gp: number; pf: number; pa: number } | undefined,
+  a: { gp: number; pf: number; pa: number } | undefined,
+) {
+  const gp = standingsList.reduce((s, [, t]) => s + t.gp, 0);
+  const pts = standingsList.reduce((s, [, t]) => s + t.pf, 0);
+  if (!h || !a || gp === 0) return undefined;
+  const avg = pts / gp; // puntos de un equipo por partido en la liga
+  const K = 5;
+  const rate = (x: number, games: number) => (x + avg * K) / (games + K);
+  const hFor = rate(h.pf, h.gp), hAg = rate(h.pa, h.gp), aFor = rate(a.pf, a.gp), aAg = rate(a.pa, a.gp);
+  return (hFor + aAg) / 2 + (aFor + hAg) / 2;
 }
 
 /** Junta las cuotas con el % del modelo y busca la apuesta con más valor. */

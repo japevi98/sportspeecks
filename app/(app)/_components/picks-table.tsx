@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { League } from "@/lib/leagues";
+import type { PickLeg } from "@/lib/bet-pick";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
 import {
   confidenceOf,
@@ -34,7 +35,7 @@ export function PicksGroup({
         <Empty>No hay partidos en los próximos días.</Empty>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
-          <table className="w-full min-w-[720px] border-collapse text-sm">
+          <table className="w-full min-w-[920px] border-collapse text-sm">
             <thead>
               <tr className="bg-card2 text-xs text-muted">
                 <Th className="sticky left-0 z-10 bg-card2 text-left">Partido</Th>
@@ -44,6 +45,7 @@ export function PicksGroup({
                 <Th>Visita %</Th>
                 <Th>Recomendación</Th>
                 <Th>Confianza</Th>
+                <Th className="text-left">Pick recomendado</Th>
               </tr>
             </thead>
             <tbody>
@@ -86,6 +88,12 @@ function PickRow({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
           <span className={`h-2 w-2 rounded-full ${conf.dot}`} />
           {conf.label} · {m.rec} {recProbability(m)}%
         </div>
+        {/* En celular, el pick recomendado también aquí, sin deslizar */}
+        {m.pick && (
+          <div className="mt-1 md:hidden">
+            <PickCell m={m} />
+          </div>
+        )}
       </td>
       <td className="px-3 py-2 whitespace-nowrap text-muted">{m.date}</td>
       <ProbCell value={m.hp} best={m.hp === best} />
@@ -102,7 +110,51 @@ function PickRow({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
         {m.alerts.length > 0 && "⚠️ "}
         {conf.label}
       </td>
+      <td className="min-w-[210px] px-3 py-2">
+        <PickCell m={m} />
+      </td>
     </tr>
+  );
+}
+
+/** Columna final: la mejor apuesta de resultado y el mejor over/under. */
+function PickCell({ m }: { m: UpcomingMatch }) {
+  const p = m.pick;
+  if (!p) return <span className="text-xs text-muted">—</span>;
+  return (
+    <div className="space-y-1">
+      <LegLine leg={p.side} />
+      {p.total && <LegLine leg={p.total} />}
+      <div className="text-[11px] text-muted">
+        {p.projTotal !== undefined && <>Total esperado {p.projTotal.toFixed(1)} · </>}
+        {p.provider ? `momios ${p.provider}` : "sin momios todavía"}
+      </div>
+    </div>
+  );
+}
+
+function legConf(prob: number): Confidence {
+  return prob >= 65 ? "alta" : prob >= 50 ? "media" : "baja";
+}
+
+const fmtOdds = (o: number) => (o > 0 ? `+${o}` : `${o}`);
+
+function LegLine({ leg }: { leg: PickLeg }) {
+  const c = CONF[legConf(leg.prob)];
+  let tip = "Según el modelo. Sin momio para calcular el valor.";
+  if (leg.marketProb !== undefined) {
+    tip = `Modelo ${leg.prob}% · casa ${leg.marketProb}% (sin su margen)`;
+    if (leg.ev !== undefined) tip += ` · EV ${leg.ev > 0 ? "+" : ""}${Math.round(leg.ev * 100)}%`;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs" title={tip}>
+      {/* 🔭 = poco fiable: pastilla gris para que no parezca un pick seguro */}
+      <span className={`rounded px-1.5 py-0.5 font-bold tabular-nums ${leg.tag === "radar" ? "bg-card2 text-muted" : c.cell}`}>{leg.prob}%</span>
+      <span className="font-semibold whitespace-nowrap">{leg.label}</span>
+      {leg.odds !== undefined && <span className="text-muted tabular-nums">{fmtOdds(leg.odds)}</span>}
+      {leg.tag === "valor" && <span title="EV ≥ 5 % y cerca de lo que dice la casa">💰</span>}
+      {leg.tag === "radar" && <span title="EV alto, pero el modelo se aleja mucho de la casa: solo para seguirlo">🔭</span>}
+    </div>
   );
 }
 

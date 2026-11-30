@@ -24,6 +24,19 @@ export type EspnEvent = {
   note?: string;
   /** Temporada, p. ej. "2026-27", "2026" o "2026-27 Apertura" (Liga MX) */
   season: string;
+  /** Momios de DraftKings que ESPN publica gratis (moneyline, hándicap y total), si hay */
+  lines?: EspnLines;
+};
+
+/** Un momio americano (-155, +130) con su línea (-3.5, 214.5). */
+export type LineOdds = { line: number; odds: number };
+
+/** Momios del partido. Los números son momios americanos ("+140" → 140). */
+export type EspnLines = {
+  provider: string;
+  ml?: { home: number; away: number; draw?: number };
+  spread?: { home: LineOdds; away: LineOdds };
+  total?: { over: LineOdds; under: LineOdds };
 };
 
 /** Estadísticas de tabla de un equipo: partidos jugados, a favor y en contra. */
@@ -79,9 +92,55 @@ export async function getScoreboard(espnPath: string, dates: string): Promise<Es
       away: parseTeam(away),
       note,
       season: seasonLabel(str(seasonInfo.displayName), str(seasonInfo.year), str(obj(e.season).slug)),
+      lines: parseLines(obj(arr(comp.odds)[0])),
     });
   }
   return events;
+}
+
+/** "-155" → -155, "+140" → 140, "EVEN" → 100. Cualquier otra cosa → NaN. */
+function american(v: unknown) {
+  const t = str(v).trim().toUpperCase();
+  if (t === "EVEN") return 100;
+  const n = Number(t);
+  return Number.isFinite(n) && Math.abs(n) >= 100 ? n : NaN;
+}
+
+/** "o214.5" / "u214.5" / "-3.5" / "+1.5" → número */
+const lineNum = (v: unknown) => (str(v).trim() ? Number(str(v).trim().replace(/^[ou]/i, "")) : NaN);
+
+/** Precio de cierre (o de apertura si no hay) de un lado del mercado. */
+function priceOf(market: Obj, key: string) {
+  const s = obj(market[key]);
+  const close = obj(s.close);
+  return Object.keys(close).length ? close : obj(s.open);
+}
+
+/**
+ * Momios que ESPN copia de DraftKings dentro del scoreboard (no cuestan nada).
+ * Si alguna parte viene rara, se ignora esa parte y listo.
+ */
+function parseLines(o: Obj): EspnLines | undefined {
+  if (!Object.keys(o).length) return undefined;
+  const out: EspnLines = { provider: str(obj(o.provider).name) || "casa" };
+  const ml = obj(o.moneyline), ps = obj(o.pointSpread), tt = obj(o.total);
+
+  const mh = american(priceOf(ml, "home").odds), ma = american(priceOf(ml, "away").odds);
+  if (Number.isFinite(mh) && Number.isFinite(ma)) {
+    out.ml = { home: mh, away: ma };
+    const md = american(priceOf(ml, "draw").odds);
+    if (Number.isFinite(md)) out.ml.draw = md;
+  }
+
+  const sh = priceOf(ps, "home"), sa = priceOf(ps, "away");
+  const spread = { home: { line: lineNum(sh.line), odds: american(sh.odds) }, away: { line: lineNum(sa.line), odds: american(sa.odds) } };
+  if ([spread.home.line, spread.home.odds, spread.away.line, spread.away.odds].every(Number.isFinite)) out.spread = spread;
+
+  const ov = priceOf(tt, "over"), un = priceOf(tt, "under");
+  const total = { over: { line: lineNum(ov.line), odds: american(ov.odds) }, under: { line: lineNum(un.line), odds: american(un.odds) } };
+  if ([total.over.line, total.over.odds, total.under.line, total.under.odds].every(Number.isFinite) && total.over.line > 0) out.total = total;
+
+  return out.ml || out.spread || out.total ? out : undefined;
 }
 
 /**

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { expectedValue, parseOdds } from "@/lib/odds";
-import { defaultLine, mean, overProbability, type Prop } from "@/lib/props/stats";
+import { defaultLine, mean, modelLines, overProbability, type Prop } from "@/lib/props/stats";
 
 // Tarjeta de un prop: barras con los últimos partidos y una línea que puedes
 // mover. Verde = pasó la línea (over), rojo = no la pasó (under).
@@ -27,6 +27,11 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
   const pSide = pOver === null ? null : side === "over" ? pOver : 1 - pOver;
   const odds = parseOdds(oddsText);
   const ev = odds && pSide !== null ? expectedValue(pSide, odds) : null;
+  const pick = modelLines(values, prop.kind, prop.minCv);
+  const choose = (l: number, s: "over" | "under") => {
+    setLine(l);
+    setSide(s);
+  };
 
   // Escala de las barras: el valor más alto o 1.5× la línea.
   const max = Math.max(...all.map((g) => g.value), line * 1.5, 1);
@@ -41,6 +46,35 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
           {yesno ? `${Math.round(mean(values) * 100)}% de las veces` : `Prom. ${mean(values).toFixed(1)}`}
         </div>
       </div>
+
+      {/* Pick del modelo: línea justa y las líneas donde ya hay ventaja clara (≥ 65 %) */}
+      {pick && (
+        <div
+          className="mt-2 flex flex-wrap items-center gap-1 rounded bg-card2 px-2 py-1 text-xs"
+          title="Línea justa = donde el modelo ve 50/50. Si tu casa pone la línea en el número de Over o más abajo, el modelo va Over; si la pone en el de Under o más arriba, va Under. En medio no hay ventaja clara. Toca un botón para mover la línea ahí."
+        >
+          <span className="font-semibold">🎯 Modelo:</span>
+          {yesno ? (
+            <button type="button" onClick={() => choose(0.5, pick.yes! >= 50 ? "over" : "under")} className="rounded border border-line px-1.5 hover:bg-card">
+              {pick.yes! >= 50 ? `Sí ${pick.yes}%` : `No ${100 - pick.yes!}%`}
+            </button>
+          ) : (
+            <>
+              <span className="text-muted">justa {pick.fair}</span>
+              {pick.over && (
+                <button type="button" onClick={() => choose(pick.over!.line, "over")} className="rounded border border-brand/60 px-1.5 text-brand hover:bg-brand/10">
+                  Over {pick.over.line} · {pick.over.prob}%
+                </button>
+              )}
+              {pick.under && (
+                <button type="button" onClick={() => choose(pick.under!.line, "under")} className="rounded border border-danger/60 px-1.5 text-danger hover:bg-danger/10">
+                  Under {pick.under.line} · {pick.under.prob}%
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* Filtros */}
       <div className="mt-2 flex flex-wrap gap-1 text-xs">
