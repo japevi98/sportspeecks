@@ -105,7 +105,7 @@ Plan original:
 - ✅ Props NFL: página por partido (`/partido/nfl/[id]`) con barras de los últimos 10 partidos, línea movible y EV con la cuota que escribes.
 - ✅ Props NBA: misma página (`/partido/nba/[id]`) con props de equipo (puntos, mitades, 1er cuarto, rebotes, asistencias, triples) y de jugador (puntos, rebotes, asistencias, triples, robos, bloqueos, combos y doble-doble). El motor de ESPN ahora es común (`lib/props/espn.ts`).
 - ✅ Props Fútbol: misma página para todas las ligas de fútbol (`lib/props/futbol.ts`) con props de equipo (goles, ambos anotan, 1er tiempo, corners, tiros, tarjetas, faltas) y de jugador de campo (tiros, tiros a puerta, gol, asistencia, tarjeta, faltas). Solo partidos de esa liga; ESPN no da lesionados de fútbol.
-- ⏳ Props NHL.
+- ✅ Props NHL: misma página (`/partido/nhl/[id]`, `lib/props/nhl.ts`) con props de equipo (goles, total, 1er periodo, tiros a gol, power play, faltas, golpes, bloqueos) y de jugador (puntos, goles, asistencias, tiros a gol, faltas, golpes, bloqueos) y portero (atajadas, goles en contra). Ya están todas las ligas de props. En fútbol, los que entraron de cambio ahora muestran su posición real (o "suplente").
 - ⏳ Pulir el modelo con datos del tracker: forma reciente, local/visita, ajuste por alertas.
 - Pendiente: más mercados en la calculadora (Más/Menos 2.5, Ambos anotan).
 

@@ -5,6 +5,7 @@ import { buildMatchProps, type MatchProps, type SportConfig } from "./espn";
 import { FUTBOL } from "./futbol";
 import { NBA } from "./nba";
 import { NFL } from "./nfl";
+import { NHL } from "./nhl";
 import { PROPS_LEAGUES } from "./stats";
 
 // Punto de entrada de la página de props: elige la liga y guarda el resultado
@@ -13,6 +14,7 @@ import { PROPS_LEAGUES } from "./stats";
 function configFor(liga: string): SportConfig | undefined {
   if (liga === "nfl") return NFL;
   if (liga === "nba") return NBA;
+  if (liga === "nhl") return NHL;
   if (getLeague(liga)?.kind === "soccer") return FUTBOL;
   return undefined;
 }

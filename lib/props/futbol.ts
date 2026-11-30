@@ -52,7 +52,7 @@ export const FUTBOL: SportConfig = {
   fallbacks: (year) => [{ query: `?season=${year - 1}`, old: true }],
   teamProps: TEAM_PROPS,
   roles: ROLES,
-  tag: (_roles, avg, pos) => [pos, `titular ${Math.round(avg("starter") * 100)}%`, `${avg("totalShots").toFixed(1)} tiros`].filter(Boolean).join(" · "),
+  tag: (_roles, avg, pos) => [pos === "SUB" ? "suplente" : pos, `titular ${Math.round(avg("starter") * 100)}%`, `${avg("totalShots").toFixed(1)} tiros`].filter(Boolean).join(" · "),
   // Primero los que más tiran y anotan.
   rank: (_roles, avg) => avg("totalShots") + 3 * avg("totalGoals") + avg("starter"),
 };

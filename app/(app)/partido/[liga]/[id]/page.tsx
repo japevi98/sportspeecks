@@ -11,7 +11,7 @@ import { LoadingTable, Private } from "../../../_components/private";
 import { PropCard } from "./prop-card";
 
 // Página de props de un partido: /partido/nfl/401873087
-// NFL, NBA y fútbol; NHL viene después.
+// NFL, NBA, NHL y fútbol.
 
 // Cache Components pide al menos un ejemplo de [liga]/[id] para preparar la ruta.
 export function generateStaticParams() {

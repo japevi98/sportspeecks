@@ -2,7 +2,7 @@ import "server-only";
 import { cacheLife } from "next/cache";
 import { mean, type Prop, type PropGame, type PropKind } from "./stats";
 
-// Motor de props común para todas las ligas de ESPN (NFL, NBA, fútbol...).
+// Motor de props común para todas las ligas de ESPN (NFL, NBA, fútbol, NHL).
 // De ESPN (gratis) sacamos el boxscore de los últimos 10 partidos de cada
 // equipo: lo que hizo cada jugador y cada equipo. Cada liga solo dice qué
 // props quiere (lib/props/nfl.ts, lib/props/nba.ts).
@@ -14,9 +14,11 @@ type Obj = Record<string, unknown>;
 export const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
 export const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 export const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
-/** "17/29" o "1-9" → [17, 29] / [1, 9]; "198" → [198]; "+3" → [3] */
+/** "17/29" o "1-9" → [17, 29] / [1, 9]; "198" → [198]; "+3" → [3]; "21:30" (minutos) → [21.5] */
 const nums = (v: unknown) => {
   const t = str(v).trim();
+  const clock = /^(\d+):(\d{2})$/.exec(t);
+  if (clock) return [Number(clock[1]) + Number(clock[2]) / 60];
   return /^[-+]?\d+(\.\d+)?$/.test(t) ? [Number(t)] : t.split(/[/-]/).map((x) => Number(x));
 };
 
@@ -212,6 +214,7 @@ function buildTeam(cfg: SportConfig, teamId: string, abbr: string, name: string,
     for (const p of b.teams[teamId].players) {
       if (!recent.has(p.id)) continue;
       const e = byPlayer.get(p.id) ?? { name: p.name, pos: p.pos, rows: [] };
+      if ((!e.pos || e.pos === "SUB") && p.pos && p.pos !== "SUB") e.pos = p.pos; // "SUB" = entró de cambio: mejor su posición real
       e.rows.push({ b, s: p.s });
       byPlayer.set(p.id, e);
     }
