@@ -5,6 +5,8 @@ import { notFound } from "next/navigation";
 import { getLeague, TIME_ZONE } from "@/lib/leagues";
 import type { TeamProps } from "@/lib/props/espn";
 import { getMatchProps } from "@/lib/props/match";
+import { getBookProps } from "@/lib/props/book";
+import type { BookLine } from "@/lib/props/stats";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
 import { PageHeader } from "../../../_components/page-header";
 import { LoadingTable, Private } from "../../../_components/private";
@@ -50,11 +52,12 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
   const league = getLeague(liga);
   if (!league || !PROPS_LEAGUES.includes(liga) || !/^\d+$/.test(id) || id === "0") notFound();
 
-  const data = await getMatchProps(liga, id);
+  const [data, book] = await Promise.all([getMatchProps(liga, id), getBookProps(league.espn, id)]);
   if (!data.ok) {
     return <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted">⚠️ {data.error}</p>;
   }
-  const { home, away } = data;
+  const home = withBook(data.home, book), away = withBook(data.away, book);
+  const withOdds = Object.keys(book).length > 0;
 
   return (
     <>
@@ -69,6 +72,11 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
       <p className="mb-4 rounded-lg border border-line bg-card2 p-3 text-xs text-muted">
         Mueve la línea para ver cuántas veces la pasó. <b className="text-brand">Verde</b> = over, <b className="text-danger">rojo</b> = under. El
         &quot;estimado&quot; le da más peso a los partidos recientes. Escribe la cuota de tu casa para ver el EV.
+        {withOdds ? (
+          <> Los props con 💵 ya traen la línea y el momio de DraftKings (se actualizan cada ~15 min).</>
+        ) : (
+          league.kind === "us" && <> Los momios de DraftKings salen normalmente el día del partido; mientras, escribe el tuyo.</>
+        )}
       </p>
 
       {league.kind === "soccer" && (
@@ -83,6 +91,11 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
       </div>
     </>
   );
+}
+
+/** Le pega a cada prop de jugador sus momios de DraftKings (misma llave: "idJugador-idProp"). */
+function withBook(team: TeamProps, book: Record<string, BookLine>): TeamProps {
+  return { ...team, players: team.players.map((pl) => ({ ...pl, props: pl.props.map((p) => (book[p.id] ? { ...p, book: book[p.id] } : p)) })) };
 }
 
 function Injuries({ data }: { data: { team: string; name: string; status: string; detail: string }[] }) {

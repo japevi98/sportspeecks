@@ -24,7 +24,56 @@ export type Prop = {
   minCv?: number;
   /** Últimos partidos, del más reciente al más viejo */
   games: PropGame[];
+  /** Momios de DraftKings (vía ESPN), si ya salieron para este partido */
+  book?: BookLine;
 };
+
+/** Momios de un prop en la casa. Los momios son americanos (-120, +150). */
+export type BookLine = {
+  /** Línea principal y sus momios Over/Under */
+  line?: number;
+  over?: number;
+  under?: number;
+  /** Líneas alternativas de Over ("20+" = Over 19.5) */
+  alts: { line: number; odds: number }[];
+};
+
+/** Una apuesta concreta de la casa con lo que opina el modelo. */
+export type BookPick = { side: "over" | "under"; line: number; odds: number; prob: number; ev: number; value: boolean };
+
+const toDecimal = (a: number) => (a > 0 ? 1 + a / 100 : 1 + 100 / Math.abs(a));
+
+/**
+ * Con momios: de todas las opciones de la casa (Over/Under principal y las
+ * líneas alternativas de Over), las que el modelo ve con ≥ 55 %, y de esas la
+ * de mejor EV. "value" = EV ≥ 5 % sin alejarse más de 12 puntos de la casa.
+ */
+export function bestBookPick(values: number[], kind: PropKind, book: BookLine, minCv = 0.35): BookPick | null {
+  if (values.length < 3) return null;
+  const options: Omit<BookPick, "prob" | "ev" | "value">[] = [];
+  if (book.line !== undefined && book.over !== undefined) options.push({ side: "over", line: book.line, odds: book.over });
+  if (book.line !== undefined && book.under !== undefined) options.push({ side: "under", line: book.line, odds: book.under });
+  for (const a of book.alts) if (a.line !== book.line) options.push({ side: "over", line: a.line, odds: a.odds });
+  // Solo momios entre -250 y +250: en los extremos el modelo es poco fiable
+  // (con 10 partidos no sabe bien qué tan raro es un 5 % o un 95 %) y un -700 paga casi nada.
+  const scored = options.filter((o) => Math.abs(o.odds) <= 250).map((o) => {
+    const pOver = overProbability(values, o.line, kind, minCv)!;
+    const prob = o.side === "over" ? pOver : 1 - pOver;
+    const dec = toDecimal(o.odds);
+    const ev = prob * dec - 1;
+    return { ...o, prob: Math.round(prob * 100), ev, value: ev >= 0.05 && Math.abs(prob - 1 / dec) <= 0.12 };
+  });
+  const safe = scored.filter((o) => o.prob >= 55);
+  const pool = safe.filter((o) => Math.abs(o.prob / 100 - 1 / toDecimal(o.odds)) <= 0.12);
+  return (pool.length ? pool : safe).sort((a, b) => b.ev - a.ev)[0] ?? null;
+}
+
+/** Momio que la casa da para esa línea y lado, si lo hay. */
+export function bookOdds(book: BookLine | undefined, line: number, side: "over" | "under") {
+  if (!book) return undefined;
+  if (book.line === line) return side === "over" ? book.over : book.under;
+  return side === "over" ? book.alts.find((a) => a.line === line)?.odds : undefined;
+}
 
 export function mean(xs: number[]) {
   return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0;

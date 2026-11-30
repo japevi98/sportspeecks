@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { expectedValue, parseOdds } from "@/lib/odds";
-import { defaultLine, mean, modelLines, overProbability, type Prop } from "@/lib/props/stats";
+import { bestBookPick, bookOdds, defaultLine, mean, modelLines, overProbability, type Prop } from "@/lib/props/stats";
+
+const fmtOdds = (o: number) => (o > 0 ? `+${o}` : `${o}`);
 
 // Tarjeta de un prop: barras con los últimos partidos y una línea que puedes
 // mover. Verde = pasó la línea (over), rojo = no la pasó (under).
@@ -13,7 +15,8 @@ type Filter = "todos" | "local" | "visita" | "rival";
 export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean; rival: string }) {
   const all = prop.games;
   const yesno = prop.kind === "yesno"; // doble-doble: sí o no, sin línea que mover
-  const [line, setLine] = useState(() => (yesno ? 0.5 : defaultLine(all.map((g) => g.value))));
+  // Si DraftKings ya tiene línea, empezamos ahí; si no, en la mediana.
+  const [line, setLine] = useState(() => (yesno ? 0.5 : (prop.book?.line ?? defaultLine(all.map((g) => g.value)))));
   const [filter, setFilter] = useState<Filter>("todos");
   const [oddsText, setOddsText] = useState("");
   const [side, setSide] = useState<"over" | "under">("over");
@@ -25,9 +28,14 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
   const overs = values.filter((v) => v > line).length;
   const pOver = overProbability(values, line, prop.kind, prop.minCv);
   const pSide = pOver === null ? null : side === "over" ? pOver : 1 - pOver;
-  const odds = parseOdds(oddsText);
+  // Momio: el que escribas tú; si no escribes nada, el de DraftKings para esa línea (si hay).
+  const autoOdds = bookOdds(prop.book, line, side);
+  const odds = oddsText ? parseOdds(oddsText) : autoOdds !== undefined ? parseOdds(fmtOdds(autoOdds)) : null;
   const ev = odds && pSide !== null ? expectedValue(pSide, odds) : null;
-  const pick = modelLines(values, prop.kind, prop.minCv);
+  // ¿DraftKings ya puso momios? (al principio a veces solo publica la línea)
+  const hasOdds = Boolean(prop.book && (prop.book.over !== undefined || prop.book.alts.length));
+  const bookPick = hasOdds ? bestBookPick(values, prop.kind, prop.book!, prop.minCv) : null;
+  const pick = hasOdds ? null : modelLines(values, prop.kind, prop.minCv);
   const choose = (l: number, s: "over" | "under") => {
     setLine(l);
     setSide(s);
@@ -47,7 +55,43 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
         </div>
       </div>
 
-      {/* Pick del modelo: línea justa y las líneas donde ya hay ventaja clara (≥ 65 %) */}
+      {/* Con momios de DraftKings: la mejor apuesta real según el modelo */}
+      {prop.book && (
+        <div className="mt-2 rounded bg-card2 px-2 py-1 text-xs">
+          <div className="text-muted">
+            💵 DraftKings:{" "}
+            {prop.book.line !== undefined && prop.book.over !== undefined && prop.book.under !== undefined
+              ? `${prop.book.line} (Over ${fmtOdds(prop.book.over)} / Under ${fmtOdds(prop.book.under)})`
+              : prop.book.alts.length
+                ? `${yesno || prop.book.alts[0].line === 0.5 ? "Sí" : `Over ${prop.book.alts[0].line}`} ${fmtOdds(prop.book.alts[0].odds)}`
+                : `línea ${prop.book.line} (sin momio todavía)`}
+          </div>
+          {hasOdds && <div
+            className="mt-1 flex flex-wrap items-center gap-1"
+            title="Entre todas las opciones de DraftKings (línea principal y líneas alternativas), las que el modelo ve con 55 % o más, y de esas la que mejor paga. 💰 = EV de 5 % o más sin alejarse mucho de la casa."
+          >
+            <span className="font-semibold">🎯 Pick:</span>
+            {bookPick ? (
+              <button
+                type="button"
+                onClick={() => {
+                  choose(bookPick.line, bookPick.side);
+                  setOddsText("");
+                }}
+                className={`rounded border px-1.5 ${bookPick.ev > 0 ? "border-brand/60 text-brand hover:bg-brand/10" : "border-line text-muted hover:bg-card"}`}
+              >
+                {yesno || (bookPick.line === 0.5 && bookPick.side === "over") ? "Sí" : bookPick.side === "over" ? `Over ${bookPick.line}` : `Under ${bookPick.line}`}{" "}
+                {fmtOdds(bookPick.odds)} · {bookPick.prob}% · EV {bookPick.ev > 0 ? "+" : ""}
+                {Math.round(bookPick.ev * 100)}% {bookPick.value && "💰"}
+              </button>
+            ) : (
+              <span className="text-muted">ninguna opción llega a 55 %</span>
+            )}
+          </div>}
+        </div>
+      )}
+
+      {/* Pick del modelo sin momios: línea justa y las líneas donde ya hay ventaja clara (≥ 65 %) */}
       {pick && (
         <div
           className="mt-2 flex flex-wrap items-center gap-1 rounded bg-card2 px-2 py-1 text-xs"
@@ -163,7 +207,7 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
           <input
             value={oddsText}
             onChange={(e) => setOddsText(e.target.value)}
-            placeholder="Cuota"
+            placeholder={autoOdds !== undefined ? fmtOdds(autoOdds) : "Cuota"}
             inputMode="decimal"
             className="w-16 rounded border border-line bg-card2 px-1 py-0.5"
           />
