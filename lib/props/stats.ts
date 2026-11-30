@@ -2,9 +2,14 @@
 // (cuando mueves la línea) y el servidor.
 
 /** Ligas que ya tienen página de props (las demás vienen después). */
-export const PROPS_LEAGUES = ["nfl"];
+export const PROPS_LEAGUES = ["nfl", "nba"];
 
-export type PropKind = "count" | "yards";
+/**
+ * "count" = cosas que se cuentan (TDs, rebotes, asistencias).
+ * "yards" = cantidades grandes que varían mucho (yardas, puntos).
+ * "yesno" = pasó o no pasó (doble-doble): el valor es 1 o 0.
+ */
+export type PropKind = "count" | "yards" | "yesno";
 
 /** Un partido de la historia de un prop (el valor que hizo ese día). */
 export type PropGame = { eventId: string; date: string; opp: string; home: boolean; value: number };
@@ -12,8 +17,11 @@ export type PropGame = { eventId: string; date: string; opp: string; home: boole
 export type Prop = {
   id: string;
   label: string;
-  /** "count" = cosas que se cuentan (TDs, recepciones); "yards" = yardas o puntos */
   kind: PropKind;
+  /** Cuánto mueven la línea los botones − y + (si no, 1 para "count" y 5 para "yards") */
+  step?: number;
+  /** Desviación mínima como fracción del promedio (si no, 0.35). Más chica = curva más angosta. */
+  minCv?: number;
   /** Últimos partidos, del más reciente al más viejo */
   games: PropGame[];
 };
@@ -56,16 +64,18 @@ function normalCdf(z: number) {
  * - Cosas que se cuentan: distribución de Poisson con el promedio.
  * - Yardas/puntos: curva normal con promedio y desviación (con un mínimo, para
  *   que 3 partidos parecidos no den 99 %).
+ * - Sí/no: cuántas veces pasó, con un empujoncito hacia 50 % si hay pocos partidos.
  * Los partidos recientes pesan un poco más.
  */
-export function overProbability(values: number[], line: number, kind: PropKind) {
+export function overProbability(values: number[], line: number, kind: PropKind, minCv = 0.35) {
   if (!values.length) return null;
   // Pesos: el más reciente vale 1, el siguiente 0.93, 0.86...
   const w = values.map((_, i) => Math.pow(0.93, i));
   const sw = w.reduce((s, x) => s + x, 0);
+  if (kind === "yesno") return (values.reduce((s, x, i) => s + (x > line ? w[i] : 0), 0) + 0.5) / (sw + 1);
   const avg = values.reduce((s, x, i) => s + x * w[i], 0) / sw;
   if (kind === "count") return 1 - poissonCdf(Math.max(avg, 0.01), Math.floor(line));
   const variance = values.reduce((s, x, i) => s + w[i] * (x - avg) ** 2, 0) / sw;
-  const sd = Math.max(Math.sqrt(variance), 0.35 * Math.abs(avg), 5);
+  const sd = Math.max(Math.sqrt(variance), minCv * Math.abs(avg), 5);
   return 1 - normalCdf((line - avg) / sd);
 }

@@ -103,7 +103,8 @@ Plan original:
 - ✅ Elo para NBA/NHL/NFL (`lib/us-elo.ts`). Prueba sep 2023–nov 2026 contra Pitágoras + log5: NBA aciertos 66.0 % → 66.1 % (log loss 0.613 → 0.608), NHL 55.5 % → 57.5 % (0.683 → 0.673), NFL 60.4 % → 65.3 % (0.645 → 0.632).
 - ✅ Cuotas de las casas (`lib/market.ts`, The Odds API gratis): cada pick muestra el % del mercado y un aviso 💰 cuando el modelo ve valor: solo en el resultado que recomienda, con EV ≥ 5 % a la mejor cuota y sin alejarse más de 10 puntos del mercado. Si se aleja más, sale como 🔭 Radar (solo para seguirlo, no para apostar).
 - ✅ Props NFL: página por partido (`/partido/nfl/[id]`) con barras de los últimos 10 partidos, línea movible y EV con la cuota que escribes.
-- ⏳ Props NBA, luego Fútbol, luego NHL (en ese orden).
+- ✅ Props NBA: misma página (`/partido/nba/[id]`) con props de equipo (puntos, mitades, 1er cuarto, rebotes, asistencias, triples) y de jugador (puntos, rebotes, asistencias, triples, robos, bloqueos, combos y doble-doble). El motor de ESPN ahora es común (`lib/props/espn.ts`).
+- ⏳ Props Fútbol, luego NHL (en ese orden).
 - ⏳ Pulir el modelo con datos del tracker: forma reciente, local/visita, ajuste por alertas.
 - Pendiente: más mercados en la calculadora (Más/Menos 2.5, Ambos anotan).
 

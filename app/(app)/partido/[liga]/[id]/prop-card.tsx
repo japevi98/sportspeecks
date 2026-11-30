@@ -12,7 +12,8 @@ type Filter = "todos" | "local" | "visita" | "rival";
 
 export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean; rival: string }) {
   const all = prop.games;
-  const [line, setLine] = useState(() => defaultLine(all.map((g) => g.value)));
+  const yesno = prop.kind === "yesno"; // doble-doble: sí o no, sin línea que mover
+  const [line, setLine] = useState(() => (yesno ? 0.5 : defaultLine(all.map((g) => g.value))));
   const [filter, setFilter] = useState<Filter>("todos");
   const [oddsText, setOddsText] = useState("");
   const [side, setSide] = useState<"over" | "under">("over");
@@ -22,14 +23,14 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
   );
   const values = games.map((g) => g.value);
   const overs = values.filter((v) => v > line).length;
-  const pOver = overProbability(values, line, prop.kind);
+  const pOver = overProbability(values, line, prop.kind, prop.minCv);
   const pSide = pOver === null ? null : side === "over" ? pOver : 1 - pOver;
   const odds = parseOdds(oddsText);
   const ev = odds && pSide !== null ? expectedValue(pSide, odds) : null;
 
   // Escala de las barras: el valor más alto o 1.5× la línea.
   const max = Math.max(...all.map((g) => g.value), line * 1.5, 1);
-  const step = prop.kind === "count" ? 1 : 5;
+  const step = prop.step ?? (prop.kind === "count" ? 1 : 5);
   const shown = [...games].reverse(); // de más viejo (izquierda) a más reciente (derecha)
 
   return (
@@ -37,7 +38,7 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
       <div className="flex items-start justify-between gap-2">
         <div className="text-sm font-semibold">{prop.label}</div>
         <div className="text-right text-xs text-muted">
-          Prom. {mean(values).toFixed(1)}
+          {yesno ? `${Math.round(mean(values) * 100)}% de las veces` : `Prom. ${mean(values).toFixed(1)}`}
         </div>
       </div>
 
@@ -67,16 +68,16 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
         <p className="mt-3 text-xs text-muted">Sin partidos con este filtro.</p>
       ) : (
         <div className="relative mt-3 flex h-28 items-end gap-1">
-          <div
+          {!yesno && <div
             className="pointer-events-none absolute right-0 left-0 border-t border-dashed border-text/60"
             style={{ bottom: `${(line / max) * 100}%` }}
-          />
+          />}
           {shown.map((g) => (
             <div key={g.eventId} className="flex h-full flex-1 flex-col items-center justify-end" title={`${g.home ? "vs" : "@"} ${g.opp} · ${g.date.slice(0, 10)}`}>
-              <span className="text-[10px] tabular-nums text-muted">{g.value}</span>
+              <span className="text-[10px] tabular-nums text-muted">{yesno ? (g.value ? "Sí" : "No") : g.value}</span>
               <div
                 className={`w-full rounded-t ${g.value > line ? "bg-brand" : "bg-danger/80"}`}
-                style={{ height: `${Math.max((g.value / max) * 100, 2)}%` }}
+                style={{ height: `${yesno ? (g.value ? 100 : 15) : Math.max((g.value / max) * 100, 2)}%` }}
               />
               <span className="mt-0.5 truncate text-[9px] text-muted">{g.opp}</span>
             </div>
@@ -85,6 +86,7 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
       )}
 
       {/* Línea */}
+      {!yesno && (
       <div className="mt-3 flex items-center gap-2 text-xs">
         <button type="button" className="rounded border border-line px-2" onClick={() => setLine((l) => Math.max(0.5, l - step))}>
           −
@@ -103,11 +105,12 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
         </button>
         <span className="w-12 text-right font-bold tabular-nums">{line}</span>
       </div>
+      )}
 
       {/* Resultado */}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <span>
-          Over: <b className="tabular-nums">{overs}/{values.length}</b>
+          {yesno ? "Sí" : "Over"}: <b className="tabular-nums">{overs}/{values.length}</b>
           {pOver !== null && (
             <>
               {" "}· estimado <b className="tabular-nums">{Math.round(pOver * 100)}%</b>
@@ -120,8 +123,8 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
             onChange={(e) => setSide(e.target.value as "over" | "under")}
             className="rounded border border-line bg-card2 px-1 py-0.5"
           >
-            <option value="over">Over</option>
-            <option value="under">Under</option>
+            <option value="over">{yesno ? "Sí" : "Over"}</option>
+            <option value="under">{yesno ? "No" : "Under"}</option>
           </select>
           <input
             value={oddsText}

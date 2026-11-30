@@ -3,14 +3,15 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { getLeague, TIME_ZONE } from "@/lib/leagues";
-import { getNflProps, type TeamProps } from "@/lib/props/nfl";
+import type { TeamProps } from "@/lib/props/espn";
+import { getMatchProps } from "@/lib/props/match";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
 import { PageHeader } from "../../../_components/page-header";
 import { LoadingTable, Private } from "../../../_components/private";
 import { PropCard } from "./prop-card";
 
 // Página de props de un partido: /partido/nfl/401873087
-// Por ahora solo NFL; NBA y fútbol vienen después.
+// Por ahora NFL y NBA; fútbol y NHL vienen después.
 
 // Cache Components pide al menos un ejemplo de [liga]/[id] para preparar la ruta.
 export function generateStaticParams() {
@@ -49,7 +50,7 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
   const league = getLeague(liga);
   if (!league || !PROPS_LEAGUES.includes(liga) || !/^\d+$/.test(id) || id === "0") notFound();
 
-  const data = await getNflProps(id);
+  const data = await getMatchProps(liga, id);
   if (!data.ok) {
     return <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted">⚠️ {data.error}</p>;
   }
@@ -120,7 +121,7 @@ function TeamColumn({ team, rival, isHome }: { team: TeamProps; rival: string; i
         {team.players.map((pl, i) => (
           <details key={pl.id} open={i < 2} className="rounded-lg border border-line bg-card2/40 p-2">
             <summary className="cursor-pointer text-sm font-semibold">
-              {pl.name} <span className="text-xs font-normal text-muted">· {pl.roles.filter((r) => r !== "Anota TD").join(", ")} · {pl.games} partidos</span>
+              {pl.name} <span className="text-xs font-normal text-muted">· {pl.tag} · {pl.games} partidos</span>
               {pl.injury && <span className="ml-2 text-xs text-warn">⚠️ {pl.injury}</span>}
             </summary>
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
