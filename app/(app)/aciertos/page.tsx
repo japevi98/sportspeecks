@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { hasDb } from "@/lib/db";
 import { getLeague, SPORTS, TIME_ZONE } from "@/lib/leagues";
-import { getTrackerStats, type SeasonStats } from "@/lib/tracker";
+import { getTrackerStats, type CalibrationRow, type SeasonStats } from "@/lib/tracker";
 import { PageHeader } from "../_components/page-header";
 import { Empty } from "../_components/picks-table";
 import { LoadingTable, Private } from "../_components/private";
@@ -66,7 +66,11 @@ async function Content({ searchParams }: { searchParams: PageProps<"/aciertos">[
       </nav>
 
       {tab === "actual" ? (
-        <CurrentTab seasons={current} recent={stats.recent} />
+        <CurrentTab
+          seasons={current}
+          recent={stats.recent}
+          calibration={stats.calibration.filter((c) => latest.get(c.leagueId) === c.season)}
+        />
       ) : (
         <ArchiveTab seasons={archived} />
       )}
@@ -74,7 +78,15 @@ async function Content({ searchParams }: { searchParams: PageProps<"/aciertos">[
   );
 }
 
-function CurrentTab({ seasons, recent }: { seasons: SeasonStats[]; recent: Awaited<ReturnType<typeof getTrackerStats>>["recent"] }) {
+function CurrentTab({
+  seasons,
+  recent,
+  calibration,
+}: {
+  seasons: SeasonStats[];
+  recent: Awaited<ReturnType<typeof getTrackerStats>>["recent"];
+  calibration: CalibrationRow[];
+}) {
   if (seasons.length === 0) {
     return (
       <Empty>
@@ -87,7 +99,7 @@ function CurrentTab({ seasons, recent }: { seasons: SeasonStats[]; recent: Await
   const total = sum(seasons);
   return (
     <>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-5">
         <Stat label="Aciertos" value={pct(total.hits, total.settled)} detail={`${total.hits} de ${total.settled} partidos`} />
         <Stat
           label="Confianza Alta"
@@ -95,6 +107,15 @@ function CurrentTab({ seasons, recent }: { seasons: SeasonStats[]; recent: Await
           detail={`${total.conf.alta.hits} de ${total.conf.alta.total}`}
         />
         <Stat label="Brier (menos es mejor)" value={total.brier === null ? "—" : total.brier.toFixed(3)} detail="Error de las probabilidades" />
+        <Stat
+          label="Brier Pinnacle"
+          value={total.pinnacle.brier === null ? "—" : total.pinnacle.brier.toFixed(3)}
+          detail={
+            total.pinnacle.ours === null
+              ? "Empieza a contar desde el 30 nov"
+              : `Nuestro en esos ${total.pinnacle.n}: ${total.pinnacle.ours.toFixed(3)}`
+          }
+        />
         <Stat label="Pendientes" value={String(total.pending)} detail="Partidos por jugarse" />
       </div>
 
@@ -108,6 +129,13 @@ function CurrentTab({ seasons, recent }: { seasons: SeasonStats[]; recent: Await
 
       <h2 className="mt-8 mb-2 text-base font-bold text-brand">Por liga</h2>
       <StatsTable rows={sortByLeague(seasons).map((s) => ({ key: s.leagueId, name: leagueName(s.leagueId), ...s }))} showSeason />
+
+      <h2 className="mt-8 mb-1 text-base font-bold text-brand">Calibración</h2>
+      <p className="mb-2 text-xs text-muted">
+        ¿Lo que damos al 70 % se gana ~70 % de las veces? Si el % real queda muy abajo del predicho, el modelo se
+        está creyendo demasiado. (Probabilidad del resultado recomendado, temporada actual de cada liga.)
+      </p>
+      <CalibrationTable rows={calibration} />
 
       <h2 className="mt-8 mb-2 text-base font-bold text-muted">Últimas predicciones calificadas</h2>
       {recent.length === 0 ? (
@@ -192,6 +220,7 @@ function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: bo
             <th className="px-3 py-2 font-semibold">🔴 Baja</th>
             <th className="px-3 py-2 font-semibold">⚠️ Con alerta</th>
             <th className="px-3 py-2 font-semibold">Brier</th>
+            <th className="px-3 py-2 font-semibold">Brier Pinnacle</th>
             <th className="px-3 py-2 font-semibold">Pendientes</th>
           </tr>
         </thead>
@@ -219,9 +248,72 @@ function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: bo
                 <span className="text-xs text-muted">({r.alerted.hits}/{r.alerted.total})</span>
               </td>
               <td className="px-3 py-2 text-center tabular-nums">{r.brier === null ? "—" : r.brier.toFixed(3)}</td>
+              <td
+                className="px-3 py-2 text-center tabular-nums"
+                title={
+                  r.pinnacle.ours === null
+                    ? "Aún no hay partidos terminados con cuota de Pinnacle guardada"
+                    : `En esos mismos ${r.pinnacle.n} partidos, nuestro Brier fue ${r.pinnacle.ours.toFixed(3)}`
+                }
+              >
+                {r.pinnacle.brier === null ? "—" : r.pinnacle.brier.toFixed(3)}{" "}
+                {r.pinnacle.n > 0 && <span className="text-xs text-muted">({r.pinnacle.n})</span>}
+              </td>
               <td className="px-3 py-2 text-center text-muted tabular-nums">{r.pending}</td>
             </tr>
           ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ── Calibración ──
+
+const BUCKETS = ["<50", "50-60", "60-70", "70-80", "80+"];
+
+function CalibrationTable({ rows }: { rows: CalibrationRow[] }) {
+  const data = BUCKETS.map((b) => {
+    const r = rows.filter((x) => x.bucket === b);
+    const n = r.reduce((a, x) => a + x.n, 0);
+    return {
+      bucket: b,
+      n,
+      pred: n ? r.reduce((a, x) => a + x.predSum, 0) / n : null,
+      real: n ? (r.reduce((a, x) => a + x.hits, 0) / n) * 100 : null,
+    };
+  }).filter((d) => d.n > 0);
+  if (data.length === 0) return <Empty>Aún no hay partidos terminados para medir la calibración.</Empty>;
+  return (
+    <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
+      <table className="w-full min-w-[480px] border-collapse text-sm">
+        <thead>
+          <tr className="bg-card2 text-xs text-muted">
+            <th className="px-3 py-2 text-left font-semibold">Rango</th>
+            <th className="px-3 py-2 font-semibold">Partidos</th>
+            <th className="px-3 py-2 font-semibold">% predicho</th>
+            <th className="px-3 py-2 font-semibold">% real</th>
+            <th className="px-3 py-2 font-semibold">Diferencia</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((d) => {
+            const diff = d.real! - d.pred!;
+            // Con pocos partidos la diferencia es puro ruido: solo coloreamos desde 20.
+            const color = d.n < 20 ? "text-muted" : Math.abs(diff) <= 5 ? "text-brand" : diff < 0 ? "text-danger" : "text-warn";
+            return (
+              <tr key={d.bucket} className="border-t border-line bg-card">
+                <td className="px-3 py-2 font-semibold">{d.bucket === "<50" ? "Menos de 50 %" : `${d.bucket} %`}</td>
+                <td className="px-3 py-2 text-center text-muted tabular-nums">{d.n}</td>
+                <td className="px-3 py-2 text-center tabular-nums">{Math.round(d.pred!)}%</td>
+                <td className="px-3 py-2 text-center font-bold tabular-nums">{Math.round(d.real!)}%</td>
+                <td className={`px-3 py-2 text-center font-semibold tabular-nums ${color}`}>
+                  {diff > 0 ? "+" : ""}
+                  {Math.round(diff)} pts
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -261,6 +353,12 @@ function sum(rows: SeasonStats[]): Omit<Row, "key" | "name" | "season"> {
       hits: rows.reduce((a, r) => a + r.alerted.hits, 0),
       total: rows.reduce((a, r) => a + r.alerted.total, 0),
     },
+    pinnacle: (() => {
+      const pin = rows.filter((r) => r.pinnacle.n > 0);
+      const n = pin.reduce((a, r) => a + r.pinnacle.n, 0);
+      const avg = (k: "brier" | "ours") => (n ? pin.reduce((a, r) => a + r.pinnacle[k]! * r.pinnacle.n, 0) / n : null);
+      return { n, brier: avg("brier"), ours: avg("ours") };
+    })(),
   };
 }
 

@@ -125,6 +125,11 @@ export type SeasonStats = {
   conf: Record<"alta" | "media" | "baja", { hits: number; total: number }>;
   /** Partidos que tenían alerta ⚠️ de alineación o bajas */
   alerted: { hits: number; total: number };
+  /**
+   * Brier de Pinnacle (sin margen) y el nuestro (prob. final), SOLO en los mismos
+   * partidos (los que tenían cuota de Pinnacle guardada), para compararlos parejo.
+   */
+  pinnacle: { n: number; brier: number | null; ours: number | null };
   from: string;
   to: string;
 };
@@ -144,10 +149,26 @@ export type RecentPrediction = {
   alert: string | null;
 };
 
-export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recent: RecentPrediction[] }> {
+/** Una fila de la tabla de calibración: partidos de una liga/temporada en un rango de probabilidad. */
+export type CalibrationRow = {
+  leagueId: string;
+  season: string;
+  /** "<50", "50-60", "60-70", "70-80" o "80+" (probabilidad del resultado recomendado) */
+  bucket: string;
+  n: number;
+  /** Suma de las probabilidades predichas (en %), para sacar el promedio al juntar filas */
+  predSum: number;
+  hits: number;
+};
+
+export async function getTrackerStats(): Promise<{
+  seasons: SeasonStats[];
+  recent: RecentPrediction[];
+  calibration: CalibrationRow[];
+}> {
   await ensureSchema();
   const sql = getSql();
-  const [rows, recentRows] = await Promise.all([
+  const [rows, recentRows, calRows] = await Promise.all([
     sql`
       SELECT league_id, season,
         count(*) FILTER (WHERE result IS NOT NULL)::int AS settled,
@@ -164,6 +185,16 @@ export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recen
         count(*) FILTER (WHERE hit AND confidence = 'baja')::int                 AS baja_hits,
         count(*) FILTER (WHERE result IS NOT NULL AND alert IS NOT NULL)::int AS alert_total,
         count(*) FILTER (WHERE hit AND alert IS NOT NULL)::int                  AS alert_hits,
+        -- Pinnacle contra nosotros, solo en partidos con cuota de Pinnacle guardada
+        count(*) FILTER (WHERE result IS NOT NULL AND mkt_source = 'Pinnacle' AND mkt_hp IS NOT NULL)::int AS pin_n,
+        avg( (mkt_hp / 100.0 - (result = 'Local')::int) ^ 2
+           + (mkt_dp / 100.0 - (result = 'Empate')::int) ^ 2
+           + (mkt_ap / 100.0 - (result = 'Visitante')::int) ^ 2 )
+          FILTER (WHERE result IS NOT NULL AND mkt_source = 'Pinnacle' AND mkt_hp IS NOT NULL) AS pin_brier,
+        avg( (hp / 100.0 - (result = 'Local')::int) ^ 2
+           + (dp / 100.0 - (result = 'Empate')::int) ^ 2
+           + (ap / 100.0 - (result = 'Visitante')::int) ^ 2 )
+          FILTER (WHERE result IS NOT NULL AND mkt_source = 'Pinnacle' AND mkt_hp IS NOT NULL) AS pin_ours,
         min(kickoff) AS first_game, max(kickoff) AS last_game
       FROM predictions
       GROUP BY league_id, season`,
@@ -171,6 +202,18 @@ export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recen
       SELECT league_id, home, away, kickoff, rec, confidence, hp, dp, ap, home_score, away_score, hit, alert
       FROM predictions WHERE result IS NOT NULL
       ORDER BY kickoff DESC LIMIT 25`,
+    // Calibración: ¿los partidos que dimos al 70 % se ganan ~70 % de las veces?
+    sql`
+      SELECT league_id, season, bucket, count(*)::int AS n, sum(p)::int AS pred_sum, count(*) FILTER (WHERE hit)::int AS hits
+      FROM (
+        SELECT league_id, season, hit, p,
+          CASE WHEN p >= 80 THEN '80+' WHEN p >= 70 THEN '70-80' WHEN p >= 60 THEN '60-70'
+               WHEN p >= 50 THEN '50-60' ELSE '<50' END AS bucket
+        FROM (SELECT league_id, season, hit,
+                CASE rec WHEN 'Local' THEN hp WHEN 'Empate' THEN dp ELSE ap END AS p
+              FROM predictions WHERE result IS NOT NULL) t
+      ) b
+      GROUP BY league_id, season, bucket`,
   ]);
 
   const seasons: SeasonStats[] = rows.map((r) => ({
@@ -186,6 +229,11 @@ export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recen
       baja: { hits: Number(r.baja_hits), total: Number(r.baja_total) },
     },
     alerted: { hits: Number(r.alert_hits), total: Number(r.alert_total) },
+    pinnacle: {
+      n: Number(r.pin_n),
+      brier: r.pin_brier === null ? null : Number(r.pin_brier),
+      ours: r.pin_ours === null ? null : Number(r.pin_ours),
+    },
     from: new Date(r.first_game as string).toISOString(),
     to: new Date(r.last_game as string).toISOString(),
   }));
@@ -205,5 +253,14 @@ export async function getTrackerStats(): Promise<{ seasons: SeasonStats[]; recen
     alert: r.alert ? String(r.alert) : null,
   }));
 
-  return { seasons, recent };
+  const calibration: CalibrationRow[] = calRows.map((r) => ({
+    leagueId: String(r.league_id),
+    season: String(r.season),
+    bucket: String(r.bucket),
+    n: Number(r.n),
+    predSum: Number(r.pred_sum),
+    hits: Number(r.hits),
+  }));
+
+  return { seasons, recent, calibration };
 }
