@@ -58,4 +58,4 @@ export function getLeague(id: string) {
 }
 
 /** Zona horaria en la que se muestran las fechas de los partidos. */
-export const TIME_ZONE = "America/Mexico_City";
+export const TIME_ZONE = "America/Merida"; // Arturo vive en Mérida (misma hora que CDMX, UTC-6)
