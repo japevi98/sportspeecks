@@ -22,7 +22,10 @@ export function Sidebar({ collapsed, onNavigate }: Props) {
 
   return (
     <nav className="flex-1 overflow-y-auto px-2 py-3 text-sm">
-      <NavLink href="/" icon="📋" active={pathname === "/"} labelClass={label} onClick={onNavigate}>
+      <NavLink href="/" icon="🏠" active={pathname === "/"} labelClass={label} onClick={onNavigate}>
+        Inicio
+      </NavLink>
+      <NavLink href="/proximos" icon="📋" active={pathname === "/proximos"} labelClass={label} onClick={onNavigate}>
         Próximos 3 días
       </NavLink>
 

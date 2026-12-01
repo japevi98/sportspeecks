@@ -4,6 +4,7 @@ import { getMatchAlerts, lineupsConfirmed, type Alert } from "./alerts";
 import { getClubRatings, predictClub, type ClubRatings } from "./club-elo";
 import { getUsRatings, predictUsElo, type UsRatings } from "./us-elo";
 import { findMarket, getMarketOdds, type Side } from "./market";
+import { getModelPatch, leaguePatch, type LeaguePatch } from "./patch";
 import { buildPick, soccerDists, usDists, type MatchPick } from "./bet-pick";
 import { expectedValue } from "./odds";
 import { getScoreboard, getStandings, type EspnEvent } from "./espn";
@@ -46,6 +47,8 @@ export type UpcomingMatch = MatchBase & {
   model: { hp: number; dp: number; ap: number };
   /** % de más de 2.5 goles (solo fútbol) */
   over25?: number;
+  /** Goles esperados de cada equipo (solo fútbol; los usa el cálculo en vivo) */
+  xg?: { home: number; away: number };
   /** true si se juega en los próximos 3 días (lo que sale en "Todos los picks") */
   soon: boolean;
   /** Avisos de rotación o bajas importantes (ver lib/alerts.ts) */
@@ -90,6 +93,9 @@ export type FinishedMatch = MatchBase & {
   homeScore: number;
   awayScore: number;
   detail: string;
+  /** En vivo: periodo y reloj de ESPN (para el cálculo en vivo) */
+  period?: number;
+  clock?: string;
 };
 
 export type LeagueData =
@@ -152,7 +158,9 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
   }
 
   try {
-    const [standings, clubElo, usElo, ...boards] = await Promise.all([
+    const [patch, standings, clubElo, usElo, ...boards] = await Promise.all([
+      // Parche diario: mezcla del 1X2 y ajustes de hándicap/over-under de esta liga (lib/patch.ts)
+      getModelPatch().then((p) => leaguePatch(p, league.id)),
       getCachedStandings(league.espn),
       // Elo de clubes (solo fútbol). Si falla, seguimos con el modelo de la tabla.
       league.kind === "soccer"
@@ -207,6 +215,10 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         upcoming.push({ ...p.match, soon: t <= now + SOON_DAYS * DAY, alerts: [] });
       } else {
         if (e.state === "post" && t < now - w.backDays * DAY) continue;
+        // Aplazados/cancelados (ESPN a veces los marca como terminados con 0-0) y
+        // "terminados" que todavía no empiezan: no son resultados de verdad.
+        if (/postponed|canceled|cancelled|suspended|abandoned|forfeit/i.test(e.detail)) continue;
+        if (t > now) continue;
         finished.push({
           ...base,
           status: e.state === "in" ? "live" : "final",
@@ -214,6 +226,8 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
           homeScore: Number(e.home.score ?? NaN),
           awayScore: Number(e.away.score ?? NaN),
           detail: e.detail,
+          period: e.period,
+          clock: e.clock,
         });
       }
     }
@@ -246,11 +260,11 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
       // 1º Pinnacle (o el promedio de casas) de The Odds API; si no, DraftKings que trae ESPN gratis.
       const mk = findMarket(odds, e.home.name, e.away.name, m.kickoff) ?? draftKingsMarket(e);
       if (mk) {
-        blendWithMarket(m, mk.fair);
+        blendWithMarket(m, mk.fair, patch.weight);
         m.market = marketInfo(m, mk.fair, mk.best, mk.source, league);
       }
       // El pick recomendado se arma con la probabilidad FINAL.
-      m.pick = buildMatchPick(league, m, pickCtx.get(m.id)!, e, lineups.get(m.id) ?? false);
+      m.pick = buildMatchPick(league, m, pickCtx.get(m.id)!, e, lineups.get(m.id) ?? false, patch);
     }
 
     // Pistas del radar 🔭 (necesitan las alertas de arriba).
@@ -313,6 +327,7 @@ function predict(
         rec: pickRec(hp, dp, ap),
         model: { hp, dp, ap },
         over25: Math.round(p.over25 * 100),
+        xg: { home: p.xgHome, away: p.xgAway },
       },
       ctx: { kind: "soccer", xgHome: p.xgHome, xgAway: p.xgAway },
     };
@@ -346,7 +361,14 @@ type PickCtx =
   | { kind: "us"; projTotal?: number };
 
 /** Pick recomendado (ML/hándicap + over/under) con la probabilidad final del partido. */
-function buildMatchPick(league: League, m: UpcomingMatch, ctx: PickCtx, e: EspnEvent, lineupConfirmed: boolean): MatchPick {
+function buildMatchPick(
+  league: League,
+  m: UpcomingMatch,
+  ctx: PickCtx,
+  e: EspnEvent,
+  lineupConfirmed: boolean,
+  patch: LeaguePatch,
+): MatchPick {
   const dists =
     ctx.kind === "soccer"
       ? soccerDists(ctx.xgHome, ctx.xgAway, m.hp, m.dp, m.ap)
@@ -361,6 +383,7 @@ function buildMatchPick(league: League, m: UpcomingMatch, ctx: PickCtx, e: EspnE
     lines: e.lines,
     defaultTotal: ctx.kind === "soccer" ? 2.5 : undefined,
     marketWin: m.market ? { home: m.market.hp, away: m.market.ap } : undefined,
+    shifts: { spread: patch.spread, total: patch.total },
     rules: {
       noUnderdogMl: league.espn === "football/nfl",
       totalMinProb: league.espn === "basketball/nba" ? 65 : undefined,
@@ -371,16 +394,15 @@ function buildMatchPick(league: League, m: UpcomingMatch, ctx: PickCtx, e: EspnE
 }
 
 // ── Mezcla con el mercado ─────────────────────────────
-// Probabilidad final = 50 % modelo + 50 % mercado (Pinnacle sin margen).
+// Probabilidad final = 50 % modelo + 50 % mercado (Pinnacle sin margen), salvo que
+// el parche diario (lib/patch.ts) la haya movido para esta liga (entre 30 % y 70 %).
 // ¿Por qué? Pinnacle es la casa más afilada: sus cuotas ya traen lesiones,
 // alineaciones y el dinero de apostadores profesionales. Nuestro modelo ve
 // otras cosas (Elo, goles). Juntar las dos opiniones casi siempre acierta más
 // que cualquiera de las dos sola.
-const MODEL_WEIGHT = 0.5;
-
-function blendWithMarket(m: UpcomingMatch, fair: Partial<Record<Side, number>>) {
+function blendWithMarket(m: UpcomingMatch, fair: Partial<Record<Side, number>>, weight: number) {
   const mix = (model: number, market: number | undefined) =>
-    market === undefined ? model / 100 : MODEL_WEIGHT * (model / 100) + (1 - MODEL_WEIGHT) * market;
+    market === undefined ? model / 100 : weight * (model / 100) + (1 - weight) * market;
   if (m.model.dp > 0) {
     if (fair.draw === undefined) return; // al mercado le falta el empate: no mezclamos
     [m.hp, m.dp, m.ap] = toPercents([mix(m.model.hp, fair.home), mix(m.model.dp, fair.draw), mix(m.model.ap, fair.away)]);

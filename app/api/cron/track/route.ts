@@ -1,3 +1,4 @@
+import { runDailyPatch } from "@/lib/patch";
 import { recordAll } from "@/lib/tracker";
 
 // Vercel llama esta dirección una vez al día (ver vercel.json) para guardar
@@ -12,5 +13,10 @@ export async function GET(request: Request) {
     return new Response("No autorizado", { status: 401 });
   }
   const result = await recordAll();
-  return Response.json({ ok: true, result });
+  // Después de calificar: el parche diario del modelo (solo corre una vez al día, desde las 4 AM de Mérida).
+  const patch = await runDailyPatch().catch((err) => {
+    console.error("[parche]", err);
+    return null;
+  });
+  return Response.json({ ok: true, result, patch: patch ? { date: patch.date, notes: patch.notes } : "ya corrió hoy" });
 }

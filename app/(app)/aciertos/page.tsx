@@ -3,9 +3,16 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { hasDb } from "@/lib/db";
 import { getLeague, SPORTS, TIME_ZONE } from "@/lib/leagues";
-import { getTrackerStats, type CalibrationRow, type SeasonStats } from "@/lib/tracker";
+import {
+  getTrackerStats,
+  type CalibrationRow,
+  type RecentPrediction,
+  type SeasonStats,
+  type Tally,
+} from "@/lib/tracker";
 import { PageHeader } from "../_components/page-header";
 import { Empty } from "../_components/picks-table";
+import { LegResultCell, ResultBadge } from "../_components/leg-result";
 import { LoadingTable, Private } from "../_components/private";
 
 export const metadata: Metadata = { title: "Aciertos del modelo · Sports Peecks" };
@@ -99,7 +106,7 @@ function CurrentTab({
   const total = sum(seasons);
   return (
     <>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Aciertos" value={pct(total.hits, total.settled)} detail={`${total.hits} de ${total.settled} partidos`} />
         <Stat
           label="Confianza Alta"
@@ -117,6 +124,12 @@ function CurrentTab({
           }
         />
         <Stat label="Pendientes" value={String(total.pending)} detail="Partidos por jugarse" />
+        <Stat label="Over/Under" value={tallyPct(total.ou)} detail={tallyDetail(total.ou, "Desde el 1 dic")} />
+        <Stat
+          label="Picks 🟢"
+          value={tallyPct(total.green)}
+          detail={total.green.n ? `${fmtUnits(total.green.profit)} apostando 1 a cada uno` : "Desde el 1 dic"}
+        />
       </div>
 
       <h2 className="mb-2 text-base font-bold text-brand">Por deporte</h2>
@@ -137,49 +150,78 @@ function CurrentTab({
       </p>
       <CalibrationTable rows={calibration} />
 
-      <h2 className="mt-8 mb-2 text-base font-bold text-muted">Últimas predicciones calificadas</h2>
+      <h2 className="mt-8 mb-1 text-base font-bold text-brand">Últimas predicciones calificadas</h2>
+      <p className="mb-3 text-xs text-muted">
+        Por deporte. <b>1X2</b> = quién gana según el modelo. <b>Pick</b> = la apuesta recomendada (ML o hándicap).{" "}
+        <b>Over/Under</b> = el total que el modelo veía más probable. 🔴 = no era pick, solo lo más probable. El pick y el
+        over/under se califican desde el 1 dic 2026 (antes no se guardaban).
+      </p>
       {recent.length === 0 ? (
         <Empty>Aún no termina ningún partido con predicción guardada.</Empty>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-line">
-          <table className="w-full min-w-[620px] border-collapse text-sm">
-            <thead>
-              <tr className="bg-card2 text-xs text-muted">
-                <th className="px-3 py-2 text-left font-semibold">Partido</th>
-                <th className="px-3 py-2 text-left font-semibold">Fecha</th>
-                <th className="px-3 py-2 font-semibold">Pick del modelo</th>
-                <th className="px-3 py-2 font-semibold">Resultado</th>
-                <th className="px-3 py-2 font-semibold">¿Acertó?</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recent.map((r) => (
-                <tr key={`${r.leagueId}-${r.kickoff}-${r.home}`} className="border-t border-line bg-card">
-                  <td className="px-3 py-2">
-                    <div className="font-semibold">
-                      {r.home} <span className="font-normal text-muted">vs</span> {r.away}
-                    </div>
-                    <div className="text-xs text-muted">{leagueName(r.leagueId)}</div>
-                    {r.alert && <div className="text-xs text-warn">⚠️ {r.alert}</div>}
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap text-muted">{fmtDate(r.kickoff)}</td>
-                  <td className="px-3 py-2 text-center whitespace-nowrap">
-                    {r.rec} · {r.rec === "Local" ? r.hp : r.rec === "Empate" ? r.dp : r.ap}%{" "}
-                    <span className="text-xs text-muted">({r.confidence})</span>
-                  </td>
-                  <td className="px-3 py-2 text-center font-bold tabular-nums">{r.score}</td>
-                  <td className={`w-24 px-3 py-2 text-center font-bold ${r.hit ? "bg-brand text-black" : "bg-danger text-white"}`}>
-                    {r.hit ? "✓ Sí" : "✗ No"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        SPORTS.map((sport) => {
+          const rows = recent.filter((r) => sport.leagues.some((l) => l.id === r.leagueId)).slice(0, 15);
+          if (rows.length === 0) return null;
+          return (
+            <section key={sport.id} className="mb-6">
+              <h3 className="mb-2 text-sm font-bold">
+                {sport.emoji} {sport.name}
+              </h3>
+              <RecentTable rows={rows} />
+            </section>
+          );
+        })
       )}
     </>
   );
 }
+
+function RecentTable({ rows }: { rows: RecentPrediction[] }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
+      <table className="w-full min-w-[820px] border-collapse text-sm">
+        <thead>
+          <tr className="bg-card2 text-xs text-muted">
+            <th className="px-3 py-2 text-left font-semibold">Partido</th>
+            <th className="px-3 py-2 text-left font-semibold">Fecha</th>
+            <th className="px-3 py-2 font-semibold">Resultado</th>
+            <th className="px-3 py-2 text-left font-semibold">1X2</th>
+            <th className="px-3 py-2 text-left font-semibold">Pick</th>
+            <th className="px-3 py-2 text-left font-semibold">Over/Under</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={`${r.leagueId}-${r.eventId}`} className="border-t border-line bg-card">
+              <td className="px-3 py-2">
+                <div className="font-semibold">
+                  {r.home} <span className="font-normal text-muted">vs</span> {r.away}
+                </div>
+                <div className="text-xs text-muted">{leagueName(r.leagueId)}</div>
+                {r.alert && <div className="text-xs text-warn">⚠️ {r.alert}</div>}
+              </td>
+              <td className="px-3 py-2 whitespace-nowrap text-muted">{fmtDate(r.kickoff)}</td>
+              <td className="px-3 py-2 text-center font-bold whitespace-nowrap tabular-nums">{r.score}</td>
+              <td className="px-3 py-2">
+                <ResultBadge result={r.hit ? "win" : "lose"}>
+                  {`${r.rec} · ${r.rec === "Local" ? r.hp : r.rec === "Empate" ? r.dp : r.ap}%`}
+                </ResultBadge>
+                <div className="mt-0.5 text-[11px] text-muted">confianza {r.confidence}</div>
+              </td>
+              <td className="px-3 py-2">
+                <LegResultCell leg={r.side} />
+              </td>
+              <td className="px-3 py-2">
+                <LegResultCell leg={r.total} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 
 function ArchiveTab({ seasons }: { seasons: SeasonStats[] }) {
   if (seasons.length === 0) {
@@ -209,7 +251,7 @@ type Row = Omit<SeasonStats, "leagueId" | "from" | "to"> & { key: string; name: 
 function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: boolean }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
-      <table className="w-full min-w-[720px] border-collapse text-sm">
+      <table className="w-full min-w-[900px] border-collapse text-sm">
         <thead>
           <tr className="bg-card2 text-xs text-muted">
             <th className="px-3 py-2 text-left font-semibold">Nombre</th>
@@ -219,6 +261,8 @@ function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: bo
             <th className="px-3 py-2 font-semibold">🟡 Media</th>
             <th className="px-3 py-2 font-semibold">🔴 Baja</th>
             <th className="px-3 py-2 font-semibold">⚠️ Con alerta</th>
+            <th className="px-3 py-2 font-semibold">Over/Under</th>
+            <th className="px-3 py-2 font-semibold">Picks 🟢</th>
             <th className="px-3 py-2 font-semibold">Brier</th>
             <th className="px-3 py-2 font-semibold">Brier Pinnacle</th>
             <th className="px-3 py-2 font-semibold">Pendientes</th>
@@ -246,6 +290,15 @@ function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: bo
               <td className="px-3 py-2 text-center tabular-nums">
                 {pct(r.alerted.hits, r.alerted.total)}{" "}
                 <span className="text-xs text-muted">({r.alerted.hits}/{r.alerted.total})</span>
+              </td>
+              <td className="px-3 py-2 text-center tabular-nums">
+                {tallyPct(r.ou)} <span className="text-xs text-muted">{tallyDetail(r.ou, "")}</span>
+              </td>
+              <td className="px-3 py-2 text-center tabular-nums" title="Picks 🟢 (Derecha o Pierna de parlay) y ganancia apostando 1 unidad a cada uno">
+                {tallyPct(r.green)}{" "}
+                {r.green.n > 0 && (
+                  <span className={`text-xs ${r.green.profit >= 0 ? "text-brand" : "text-danger"}`}>{fmtUnits(r.green.profit)}</span>
+                )}
               </td>
               <td className="px-3 py-2 text-center tabular-nums">{r.brier === null ? "—" : r.brier.toFixed(3)}</td>
               <td
@@ -353,6 +406,8 @@ function sum(rows: SeasonStats[]): Omit<Row, "key" | "name" | "season"> {
       hits: rows.reduce((a, r) => a + r.alerted.hits, 0),
       total: rows.reduce((a, r) => a + r.alerted.total, 0),
     },
+    ou: addTally(rows.map((r) => r.ou)),
+    green: { ...addTally(rows.map((r) => r.green)), profit: rows.reduce((a, r) => a + r.green.profit, 0) },
     pinnacle: (() => {
       const pin = rows.filter((r) => r.pinnacle.n > 0);
       const n = pin.reduce((a, r) => a + r.pinnacle.n, 0);
@@ -370,6 +425,29 @@ function sortByLeague(rows: SeasonStats[]) {
 function leagueName(id: string) {
   const l = getLeague(id);
   return l ? `${l.flag} ${l.name}` : id;
+}
+
+function addTally(ts: Tally[]): Tally {
+  return {
+    n: ts.reduce((a, t) => a + t.n, 0),
+    wins: ts.reduce((a, t) => a + t.wins, 0),
+    pushes: ts.reduce((a, t) => a + t.pushes, 0),
+  };
+}
+
+/** % de aciertos sin contar los push (apuesta devuelta). */
+function tallyPct(t: Tally) {
+  return pct(t.wins, t.n - t.pushes);
+}
+
+function tallyDetail(t: Tally, empty: string) {
+  if (t.n === 0) return empty;
+  return `${t.wins} de ${t.n - t.pushes}${t.pushes ? ` (+${t.pushes} push)` : ""}`;
+}
+
+/** Ganancia en unidades: +2.4 u / -1.0 u */
+function fmtUnits(u: number) {
+  return `${u >= 0 ? "+" : ""}${u.toFixed(1)} u`;
 }
 
 function pct(a: number, b: number) {

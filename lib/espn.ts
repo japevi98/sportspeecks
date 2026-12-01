@@ -34,6 +34,9 @@ export type EspnEvent = {
   season: string;
   /** Momios de DraftKings que ESPN publica gratis (moneyline, hándicap y total), si hay */
   lines?: EspnLines;
+  /** En vivo: periodo (tiempo, cuarto o periodo: 1, 2, 3…) y reloj de ESPN ("67'", "4:32") */
+  period?: number;
+  clock?: string;
   /** Pronóstico del clima (sobre todo NFL), p. ej. { text: "Rain", tempF: 38 } */
   weather?: { text: string; tempF?: number };
 };
@@ -90,7 +93,8 @@ export async function getScoreboard(espnPath: string, dates: string): Promise<Es
     const competitors = arr(comp.competitors).map(obj);
     const home = competitors.find((c) => c.homeAway === "home");
     const away = competitors.find((c) => c.homeAway === "away");
-    const type = obj(obj(e.status).type);
+    const status = obj(e.status);
+    const type = obj(status.type);
     const state = str(type.state);
     if (!home || !away || (state !== "pre" && state !== "in" && state !== "post")) continue;
     const note = str(obj(arr(comp.notes)[0]).headline) || undefined;
@@ -105,6 +109,8 @@ export async function getScoreboard(espnPath: string, dates: string): Promise<Es
       season: seasonLabel(str(seasonInfo.displayName), str(seasonInfo.year), str(obj(e.season).slug)),
       lines: parseLines(obj(arr(comp.odds)[0])),
       weather: parseWeather(obj(e.weather)),
+      period: Number(status.period) || undefined,
+      clock: str(status.displayClock) || undefined,
     });
   }
   return events;

@@ -51,6 +51,8 @@ export type PickLeg = {
   line?: number;
   /** Si una regla la bloquea: el porqué (nunca sale como pick ni en el parlay) */
   blocked?: string;
+  /** % antes del ajuste del parche diario (si hubo ajuste); lo usa el parche para medirse */
+  rawProb?: number;
 };
 
 export type MatchPick = {
@@ -169,6 +171,15 @@ const US_SPREAD: Record<string, { margin: number; total: number | "poisson" }> =
   "hockey/nhl": { margin: 2.25, total: "poisson" },
 };
 
+/** Para el cálculo en vivo: ventaja esperada del local (en puntos) y qué tanto varía el marcador. */
+export function usSpreadParams(espnPath: string, pHome: number) {
+  const cfg = US_SPREAD[espnPath] ?? { margin: 12, total: 15 };
+  const p = Math.min(Math.max(pHome, 0.02), 0.98);
+  return { mean: cfg.margin * probit(p), sd: cfg.margin, totalSd: cfg.total };
+}
+
+export { normalCdf, poissonPmf };
+
 /**
  * NBA/NFL/NHL: del % de victoria del local sale la ventaja esperada en puntos.
  * En estos deportes no hay empate (hay tiempo extra): el "empate" de la curva
@@ -242,6 +253,26 @@ function leg(label: string, r: { win: number; push: number; lose: number }, odds
   return out;
 }
 
+/**
+ * Parche diario: si el modelo se ha estado quedando corto (o pasado) en los
+ * hándicaps u over/unders de esta liga, mueve el % unos puntos y vuelve a
+ * ponerle etiqueta. Guarda el % original en rawProb para seguir midiéndose.
+ */
+function applyShift(l: PickLeg, shift: number | undefined) {
+  l.rawProb = l.prob;
+  if (!shift) return;
+  l.prob = Math.min(99, Math.max(1, Math.round(l.prob + shift)));
+  if (l.odds === undefined) return;
+  const p = l.prob / 100;
+  l.ev = p * (decimal(l.odds) - 1) - (1 - p);
+  delete l.grade;
+  delete l.valeSi;
+  Object.assign(l, gradeLeg(l.prob, l.odds));
+  delete l.tag;
+  if (l.marketProb !== undefined && l.ev >= MIN_VALUE_EV)
+    l.tag = Math.abs(l.prob - l.marketProb) <= MAX_MODEL_GAP ? "valor" : "radar";
+}
+
 /** % de la casa sin su margen: 1/cuota de cada opción, escalado a que sumen 1. */
 function devig(...americans: number[]) {
   const inv = americans.map((a) => 1 / decimal(a));
@@ -278,6 +309,8 @@ export type PickInput = {
   marketWin?: { home: number; away: number };
   /** Reglas extra de cada liga (ver applyRules) */
   rules?: PickRules;
+  /** Ajuste del parche diario, en puntos de %, para hándicaps y over/under (ver lib/patch.ts) */
+  shifts?: { spread?: number; total?: number };
 };
 
 export type PickRules = {
@@ -338,16 +371,17 @@ export function buildPick(m: PickInput): MatchPick {
       { ...leg(`${m.home} ${fmtLine(home.line)}`, settle(dists.margin, home.line, 1), home.odds, fh), market: "spread", team: "home", line: home.line },
       { ...leg(`${m.away} ${fmtLine(away.line)}`, settle(dists.margin, away.line, -1), away.odds, fa), market: "spread", team: "away", line: away.line },
     );
+    for (const l of sides) if (l.market === "spread") applyShift(l, m.shifts?.spread);
   }
   applyRules(sides, m, win);
 
   // Lo más probable según la probabilidad final (por si no hay pick).
   const likeliest: PickLeg =
     m.hp >= m.ap && m.hp >= m.dp
-      ? { label: `${m.home} (ML)`, prob: m.hp }
+      ? { label: `${m.home} (ML)`, prob: m.hp, market: "ml", team: "home" }
       : m.ap >= m.dp
-        ? { label: `${m.away} (ML)`, prob: m.ap }
-        : { label: "Empate", prob: m.dp };
+        ? { label: `${m.away} (ML)`, prob: m.ap, market: "ml", team: "away" }
+        : { label: "Empate", prob: m.dp, market: "ml" };
 
   let side: PickLeg | undefined;
   let noPick: PickLeg | undefined;
@@ -368,13 +402,14 @@ export function buildPick(m: PickInput): MatchPick {
       { ...leg(`Más de ${over.line}`, settle(dists.total, -over.line, 1), over.odds, fo), market: "total", line: over.line },
       { ...leg(`Menos de ${under.line}`, settle(dists.total, under.line, -1), under.odds, fu), market: "total", line: under.line },
     ];
+    for (const l of ou) applyShift(l, m.shifts?.total);
     applyRules(ou, m, win);
     options.push(...ou);
     total = choose(ou);
     if (!total) totalNoPick = choose(ou, true) ?? [...ou].sort((a, b) => b.prob - a.prob)[0];
   } else if (dists.total && m.defaultTotal !== undefined) {
-    const o = leg(`Más de ${m.defaultTotal}`, settle(dists.total, -m.defaultTotal, 1));
-    const u = leg(`Menos de ${m.defaultTotal}`, settle(dists.total, m.defaultTotal, -1));
+    const o: PickLeg = { ...leg(`Más de ${m.defaultTotal}`, settle(dists.total, -m.defaultTotal, 1)), market: "total", line: m.defaultTotal };
+    const u: PickLeg = { ...leg(`Menos de ${m.defaultTotal}`, settle(dists.total, m.defaultTotal, -1)), market: "total", line: m.defaultTotal };
     total = o.prob >= u.prob ? o : u; // sin momio: solo informativo
   }
 

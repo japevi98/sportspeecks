@@ -1,0 +1,269 @@
+import "server-only";
+import { ensureSchema, getSql, hasDb } from "./db";
+import { ALL_LEAGUES, getLeague, SPORTS, TIME_ZONE } from "./leagues";
+
+// 🛠️ Parche diario del modelo: el "aprendizaje automático".
+//
+// Cada día, cuando ya terminaron los partidos de la noche (desde las 4 AM de
+// Mérida), la app revisa los partidos calificados de los últimos 45 días de
+// CADA liga y ajusta tres cosas sola:
+//
+//  1) 1X2 → la mezcla modelo/Pinnacle. Prueba mezclas de 30 % a 70 % modelo y
+//     se queda con la que se hubiera equivocado menos (Brier). Si Pinnacle
+//     acertó mejor, le da más peso a Pinnacle, y al revés.
+//  2) Hándicaps → si cuando el modelo decía "60 %" se ganaba 66 %, el modelo
+//     se estaba quedando corto: sube esos % unos puntos (o los baja si se pasaba).
+//  3) Over/Under → lo mismo que el hándicap, por separado.
+//
+// Para no volverse loco con pocos partidos: necesita un mínimo (30 para el 1X2,
+// 20 para hándicaps y totales), jala hacia "sin cambio" cuando hay pocos datos,
+// y nunca mueve más de 6 puntos ni sale del 30–70 % de mezcla.
+//
+// También revisa si la NHL ya está lista para el parlay y lo avisa en una nota.
+
+export type LeaguePatch = {
+  /** Peso del modelo en el 1X2 (0.3–0.7). El resto es Pinnacle. */
+  weight: number;
+  /** Puntos de % que se suman a los hándicaps y a los over/under */
+  spread: number;
+  total: number;
+  /** Con cuántos partidos se calculó cada cosa */
+  n: { x12: number; spread: number; total: number };
+};
+
+export type ModelPatch = {
+  /** Día del parche (hora de Mérida), "2026-12-01" */
+  date: string;
+  createdAt: string;
+  leagues: Record<string, LeaguePatch>;
+  /** ¿La NHL ya cumple para el parlay? */
+  nhlReady: boolean;
+  /** ¿Arturo la activó en el parlay? (botón en Inicio) */
+  nhlEnabled: boolean;
+  notes: string[];
+};
+
+const DEFAULT_LEAGUE: LeaguePatch = { weight: 0.5, spread: 0, total: 0, n: { x12: 0, spread: 0, total: 0 } };
+const DEFAULT_PATCH: ModelPatch = { date: "", createdAt: "", leagues: {}, nhlReady: false, nhlEnabled: false, notes: [] };
+
+const WINDOW_DAYS = 45;
+const MIN_X12 = 30;
+const MIN_LEGS = 20;
+const MAX_SHIFT = 6;
+const HISTORY = 14;
+
+const dayOf = (t: number) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
+const hourOf = (t: number) =>
+  Number(new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, hour: "numeric", hourCycle: "h23" }).format(t));
+
+/** El parche vigente (o el de fábrica si todavía no hay). */
+export async function getModelPatch(): Promise<ModelPatch> {
+  if (!hasDb()) return DEFAULT_PATCH;
+  try {
+    await ensureSchema();
+    const rows = await getSql()`SELECT value FROM settings WHERE key = 'model_patch'`;
+    return rows[0] ? { ...DEFAULT_PATCH, ...JSON.parse(String(rows[0].value)) } : DEFAULT_PATCH;
+  } catch (err) {
+    console.error("[parche]", err);
+    return DEFAULT_PATCH;
+  }
+}
+
+export function leaguePatch(p: ModelPatch, leagueId: string): LeaguePatch {
+  return p.leagues[leagueId] ?? DEFAULT_LEAGUE;
+}
+
+/** Los últimos parches (el más nuevo primero), para las notas de Inicio. */
+export async function getPatchHistory(): Promise<ModelPatch[]> {
+  if (!hasDb()) return [];
+  try {
+    await ensureSchema();
+    const rows = await getSql()`SELECT value FROM settings WHERE key = 'patch_history'`;
+    return rows[0] ? (JSON.parse(String(rows[0].value)) as ModelPatch[]) : [];
+  } catch (err) {
+    console.error("[parche] historial", err);
+    return [];
+  }
+}
+
+async function save(patch: ModelPatch, history: ModelPatch[]) {
+  const sql = getSql();
+  await sql`INSERT INTO settings (key, value) VALUES ('model_patch', ${JSON.stringify(patch)})
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+  await sql`INSERT INTO settings (key, value) VALUES ('patch_history', ${JSON.stringify(history)})
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+}
+
+/** El botón de Inicio: activar o quitar la NHL del parlay. */
+export async function setNhlEnabled(on: boolean) {
+  const [cur, history] = await Promise.all([getModelPatch(), getPatchHistory()]);
+  const patch = { ...cur, nhlEnabled: on };
+  if (history[0] && history[0].date === cur.date) history[0] = patch;
+  await save(patch, history);
+}
+
+type Row = Record<string, unknown>;
+const num = (v: unknown) => Number(v);
+
+/**
+ * Corre el parche del día si todavía no corre (desde las 4 AM de Mérida).
+ * Lo llaman el cron y la página de Inicio; si ya corrió hoy no hace nada.
+ */
+export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch | null> {
+  if (!hasDb()) return null;
+  const now = Date.now();
+  const today = dayOf(now);
+  const prev = await getModelPatch();
+  if (!force && (prev.date === today || hourOf(now) < 4)) return null;
+
+  await ensureSchema();
+  const sql = getSql();
+  const [x12Rows, legRows, nhlRows, yRows] = await Promise.all([
+    // 1X2 con modelo solo y mercado guardados
+    sql`SELECT league_id, model_hp, model_dp, model_ap, mkt_hp, mkt_dp, mkt_ap, result
+        FROM predictions
+        WHERE result IS NOT NULL AND model_hp IS NOT NULL AND mkt_hp IS NOT NULL
+          AND kickoff > now() - make_interval(days => ${WINDOW_DAYS})`,
+    // Hándicaps y over/unders: % original (sin ajuste) contra lo que pasó
+    sql`SELECT league_id, 'spread' AS kind, side_raw_prob AS p, side_result AS res FROM predictions
+          WHERE side_market = 'spread' AND side_result IN ('win', 'lose') AND side_raw_prob IS NOT NULL
+            AND kickoff > now() - make_interval(days => ${WINDOW_DAYS})
+        UNION ALL
+        SELECT league_id, 'total', total_raw_prob, total_result FROM predictions
+          WHERE total_result IN ('win', 'lose') AND total_raw_prob IS NOT NULL
+            AND kickoff > now() - make_interval(days => ${WINDOW_DAYS})`,
+    // NHL: picks 🟢 y 1X2 de confianza alta
+    sql`SELECT
+          count(*) FILTER (WHERE confidence = 'alta')::int AS alta_n,
+          count(*) FILTER (WHERE confidence = 'alta' AND hit)::int AS alta_hits,
+          (count(*) FILTER (WHERE side_is_pick AND side_grade IN ('derecha','parlay') AND side_result IN ('win','lose'))
+           + count(*) FILTER (WHERE total_is_pick AND total_grade IN ('derecha','parlay') AND total_result IN ('win','lose')))::int AS g_n,
+          (count(*) FILTER (WHERE side_is_pick AND side_grade IN ('derecha','parlay') AND side_result = 'win')
+           + count(*) FILTER (WHERE total_is_pick AND total_grade IN ('derecha','parlay') AND total_result = 'win'))::int AS g_wins
+        FROM predictions WHERE league_id = 'nhl' AND result IS NOT NULL AND kickoff > now() - interval '60 days'`,
+    // Lo que se calificó desde el parche anterior (para la nota de "ayer")
+    sql`SELECT league_id, count(*)::int AS n, count(*) FILTER (WHERE hit)::int AS hits,
+          count(*) FILTER (WHERE total_result IN ('win','lose'))::int AS ou_n,
+          count(*) FILTER (WHERE total_result = 'win')::int AS ou_wins,
+          count(*) FILTER (WHERE side_market = 'spread' AND side_result IN ('win','lose'))::int AS sp_n,
+          count(*) FILTER (WHERE side_market = 'spread' AND side_result = 'win')::int AS sp_wins
+        FROM predictions WHERE settled_at > now() - interval '24 hours' GROUP BY league_id`,
+  ]);
+
+  const leagues: Record<string, LeaguePatch> = {};
+  const notes: string[] = [];
+
+  for (const league of ALL_LEAGUES) {
+    const old = leaguePatch(prev, league.id);
+    const x12 = (x12Rows as Row[]).filter((r) => r.league_id === league.id);
+    const legs = (legRows as Row[]).filter((r) => r.league_id === league.id);
+    const weight = bestWeight(x12);
+    const spread = shiftFor(legs.filter((r) => r.kind === "spread"));
+    const total = shiftFor(legs.filter((r) => r.kind === "total"));
+    const lp: LeaguePatch = {
+      weight: weight.w,
+      spread: spread.shift,
+      total: total.shift,
+      n: { x12: x12.length, spread: spread.n, total: total.n },
+    };
+    leagues[league.id] = lp;
+
+    const name = `${league.flag} ${league.name}`;
+    if (Math.abs(lp.weight - old.weight) >= 0.025) {
+      const who = lp.weight < old.weight ? "Pinnacle se equivocó menos" : "nuestro modelo se equivocó menos";
+      notes.push(
+        `${name} · 1X2: mezcla ${pc(old.weight)} → ${pc(lp.weight)} modelo / ${pc(1 - lp.weight)} Pinnacle (en los últimos ${x12.length} partidos ${who}).`,
+      );
+    }
+    for (const [label, s, o] of [
+      ["Hándicaps", spread, old.spread],
+      ["Over/Under", total, old.total],
+    ] as const) {
+      if (Math.abs(s.shift - o) >= 1) {
+        const dir = s.real > s.pred ? "se quedaba corto" : "se pasaba de confiado";
+        notes.push(
+          `${name} · ${label}: el modelo ${dir} (decía ${Math.round(s.pred)} % y se ganó ${Math.round(s.real)} % en ${s.n}) → ${s.shift > 0 ? "+" : ""}${s.shift} pts.`,
+        );
+      }
+    }
+  }
+
+  // NHL lista para el parlay: 20+ picks 🟢 con 66 %+, o 25+ de confianza alta con 68 %+
+  const nhl = (nhlRows as Row[])[0] ?? {};
+  const gN = num(nhl.g_n ?? 0), gW = num(nhl.g_wins ?? 0), aN = num(nhl.alta_n ?? 0), aH = num(nhl.alta_hits ?? 0);
+  const nhlReady = (gN >= 20 && gW / gN >= 0.66) || (aN >= 25 && aH / aN >= 0.68);
+  if (nhlReady && !prev.nhlReady)
+    notes.push(
+      `🏒 NHL lista: en los últimos 60 días ${gN >= 20 ? `los picks 🟢 ganaron ${gW} de ${gN}` : `la confianza alta acertó ${aH} de ${aN}`}. Puedes activarla en el parlay con el botón de abajo.`,
+    );
+  else if (!nhlReady && prev.nhlReady) notes.push("🏒 NHL bajó de nivel: ya no cumple para el parlay.");
+
+  // Nota de lo calificado en las últimas 24 h, por deporte
+  const y = yRows as Row[];
+  for (const sport of SPORTS) {
+    const rows = y.filter((r) => sport.leagues.some((l) => l.id === r.league_id));
+    const s = (k: string) => rows.reduce((a, r) => a + num(r[k]), 0);
+    if (s("n") === 0) continue;
+    const parts = [`1X2 ${s("hits")}/${s("n")}`];
+    if (s("ou_n")) parts.push(`O/U ${s("ou_wins")}/${s("ou_n")}`);
+    if (s("sp_n")) parts.push(`hándicap ${s("sp_wins")}/${s("sp_n")}`);
+    notes.unshift(`${sport.emoji} ${sport.name}, últimas 24 h: ${parts.join(" · ")}. El Elo de esos equipos ya se actualizó.`);
+  }
+
+  if (!notes.some((n) => n.includes("mezcla") || n.includes("pts.")))
+    notes.push(
+      `Sin ajustes hoy: el modelo necesita al menos ${MIN_X12} partidos por liga para mover la mezcla del 1X2 y ${MIN_LEGS} para los hándicaps y over/unders. Va juntando.`,
+    );
+
+  const patch: ModelPatch = {
+    date: today,
+    createdAt: new Date(now).toISOString(),
+    leagues,
+    nhlReady,
+    nhlEnabled: nhlReady ? prev.nhlEnabled : false,
+    notes,
+  };
+  const history = [patch, ...(await getPatchHistory()).filter((h) => h.date !== today)].slice(0, HISTORY);
+  await save(patch, history);
+  return patch;
+}
+
+const pc = (w: number) => `${Math.round(w * 100)} %`;
+
+/** Mezcla del 1X2 que menos se hubiera equivocado, jalada hacia 50/50 si hay pocos partidos. */
+function bestWeight(rows: Row[]) {
+  if (rows.length < MIN_X12) return { w: 0.5 };
+  let best = 0.5, bestErr = Infinity;
+  for (let w = 0.3; w <= 0.7001; w += 0.05) {
+    let err = 0;
+    for (const r of rows) {
+      const m = [num(r.model_hp), num(r.model_dp), num(r.model_ap)];
+      const k = [num(r.mkt_hp), num(r.mkt_dp ?? 0), num(r.mkt_ap)];
+      const mix = m.map((x, i) => w * x + (1 - w) * k[i]);
+      const s = mix.reduce((a, b) => a + b, 0) || 1;
+      const actual = [r.result === "Local", r.result === "Empate", r.result === "Visitante"].map(Number);
+      err += mix.reduce((a, x, i) => a + (x / s - actual[i]) ** 2, 0);
+    }
+    if (err < bestErr) [best, bestErr] = [w, err];
+  }
+  const shrunk = 0.5 + (best - 0.5) * (rows.length / (rows.length + 100));
+  return { w: Math.round(shrunk * 20) / 20 };
+}
+
+/** Cuántos puntos se estaba quedando corto (o pasando) el modelo en un tipo de apuesta. */
+function shiftFor(rows: Row[]) {
+  const n = rows.length;
+  if (n === 0) return { shift: 0, n, pred: 0, real: 0 };
+  const pred = rows.reduce((a, r) => a + num(r.p), 0) / n;
+  const real = (rows.filter((r) => r.res === "win").length / n) * 100;
+  if (n < MIN_LEGS) return { shift: 0, n, pred, real };
+  const raw = (real - pred) * (n / (n + 60));
+  const shift = Math.max(-MAX_SHIFT, Math.min(MAX_SHIFT, Math.round(raw * 2) / 2));
+  return { shift, n, pred, real };
+}
+
+export function leagueLabel(id: string) {
+  const l = getLeague(id);
+  return l ? `${l.flag} ${l.name}` : id;
+}

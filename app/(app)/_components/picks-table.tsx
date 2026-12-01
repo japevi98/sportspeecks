@@ -6,7 +6,6 @@ import {
   confidenceOf,
   recProbability,
   type Confidence,
-  type FinishedMatch,
   type UpcomingMatch,
 } from "@/lib/picks";
 
@@ -190,7 +189,7 @@ function MarketLine({ m }: { m: UpcomingMatch }) {
       {/* Las 3 opiniones: nuestro modelo, el mercado y la mezcla 50/50 que usan las columnas */}
       <div
         className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted tabular-nums"
-        title={`Final = 50 % modelo + 50 % ${mk.source} (sin su margen). Las columnas, la confianza y el pick usan la final.`}
+        title={`Final = mezcla de nuestro modelo y ${mk.source} (sin su margen): 50/50 o lo que haya ajustado el parche diario para esta liga. Las columnas, la confianza y el pick usan la final.`}
       >
         <span>Modelo {fmt(m.model)}</span>
         <span>· {mk.source} {fmt(mk)}</span>
@@ -234,46 +233,6 @@ function ProbCell({ value, best }: { value: number; best: boolean }) {
   );
 }
 
-const MAX_RESULTS = 12;
-
-export function ResultsGroup({ matches }: { matches: FinishedMatch[] }) {
-  if (matches.length === 0) return null;
-  return (
-    <section className="mb-8">
-      <h2 className="mb-2 text-base font-bold text-muted">En vivo y resultados recientes</h2>
-      <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-muted/60">
-        <table className="w-full min-w-[480px] border-collapse text-sm">
-          <thead>
-            <tr className="bg-card2 text-xs text-muted">
-              <Th className="text-left">Partido</Th>
-              <Th className="text-left">Fecha</Th>
-              <Th>Resultado</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {matches.slice(0, MAX_RESULTS).map((m) => (
-              <tr key={m.id} className="border-t border-line bg-card">
-                <td className="px-3 py-2">
-                  <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
-                  {m.note && <div className="text-xs text-muted">{m.note}</div>}
-                </td>
-                <td className="px-3 py-2 whitespace-nowrap text-muted">
-                  {m.status === "live" ? (
-                    <span className="font-semibold text-danger">● En vivo · {m.detail}</span>
-                  ) : (
-                    <>{m.date} · Final</>
-                  )}
-                </td>
-                <td className="px-3 py-2 text-center font-bold whitespace-nowrap tabular-nums">{m.score}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
 /** Leyenda de colores de confianza */
 export function ConfidenceLegend() {
   return (
@@ -314,7 +273,7 @@ function GroupTitle({ league, count, link }: { league: League; count: number; li
   );
 }
 
-function Th({ children, className = "text-center" }: { children: string; className?: string }) {
+export function Th({ children, className = "text-center" }: { children: string; className?: string }) {
   return <th className={`px-3 py-2 font-semibold ${className}`}>{children}</th>;
 }
 
@@ -322,7 +281,7 @@ export function Empty({ children }: { children: string }) {
   return <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted">{children}</p>;
 }
 
-function Teams(p: { home: string; away: string; homeLogo?: string; awayLogo?: string }) {
+export function Teams(p: { home: string; away: string; homeLogo?: string; awayLogo?: string }) {
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 font-semibold">
       <Logo src={p.homeLogo} />

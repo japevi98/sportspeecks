@@ -55,6 +55,34 @@ export function ensureSchema() {
       ADD COLUMN IF NOT EXISTS mkt_dp smallint, ADD COLUMN IF NOT EXISTS mkt_ap smallint,
       ADD COLUMN IF NOT EXISTS mkt_source text`;
 
+    // Desde el 1 dic 2026: el pick recomendado (ML/hándicap) y el over/under que
+    // mostraba la tabla antes del partido, para calificarlos también.
+    //   side_* = pick de resultado (market "ml" | "spread"; team "home" | "away"; sin team = Empate)
+    //   total_* = over/under (kind "over" | "under")
+    //   *_is_pick = true si era pick de verdad (🟢/🟡 o sin momios); false si era "sin pick" (🔴, solo dato)
+    //   *_result = "win" | "lose" | "push" (push = se devuelve la apuesta)
+    // También los goles/puntos esperados (para el cálculo en vivo) y el % antes del
+    // ajuste del parche diario (*_raw_prob, para que el parche se mida sin hacerse bola).
+    await sql`ALTER TABLE predictions
+      ADD COLUMN IF NOT EXISTS side_label text, ADD COLUMN IF NOT EXISTS side_market text,
+      ADD COLUMN IF NOT EXISTS side_team text, ADD COLUMN IF NOT EXISTS side_line real,
+      ADD COLUMN IF NOT EXISTS side_prob smallint, ADD COLUMN IF NOT EXISTS side_odds smallint,
+      ADD COLUMN IF NOT EXISTS side_grade text, ADD COLUMN IF NOT EXISTS side_is_pick boolean,
+      ADD COLUMN IF NOT EXISTS side_result text,
+      ADD COLUMN IF NOT EXISTS total_label text, ADD COLUMN IF NOT EXISTS total_kind text,
+      ADD COLUMN IF NOT EXISTS total_line real, ADD COLUMN IF NOT EXISTS total_prob smallint,
+      ADD COLUMN IF NOT EXISTS total_odds smallint, ADD COLUMN IF NOT EXISTS total_grade text,
+      ADD COLUMN IF NOT EXISTS total_is_pick boolean, ADD COLUMN IF NOT EXISTS total_result text,
+      ADD COLUMN IF NOT EXISTS xg_home real, ADD COLUMN IF NOT EXISTS xg_away real,
+      ADD COLUMN IF NOT EXISTS proj_total real,
+      ADD COLUMN IF NOT EXISTS side_raw_prob smallint, ADD COLUMN IF NOT EXISTS total_raw_prob smallint`;
+    // Arreglo: algunos partidos (aplazados o que ESPN marcó raro) se calificaron
+    // ANTES de jugarse, con 0-0. Una calificación hecha antes del inicio no puede
+    // ser real: se borra y se vuelve a calificar cuando de verdad termine.
+    await sql`UPDATE predictions SET result = NULL, hit = NULL, home_score = NULL, away_score = NULL,
+      side_result = NULL, total_result = NULL, settled_at = NULL
+      WHERE settled_at IS NOT NULL AND settled_at < kickoff`;
+
     // Tracker de apuestas (Fase 4).
     await sql`
       CREATE TABLE IF NOT EXISTS bets (

@@ -1,8 +1,10 @@
 import { after } from "next/server";
 import type { League } from "@/lib/leagues";
 import { getLeagueData } from "@/lib/picks";
-import { recordLeague } from "@/lib/tracker";
-import { Empty, PicksGroup, ResultsGroup } from "./picks-table";
+import { getLiveMatches } from "@/lib/live-scores";
+import { getSavedPredictions, recordLeague } from "@/lib/tracker";
+import { LiveGroup, ResultsGroup } from "./live-results";
+import { Empty, PicksGroup } from "./picks-table";
 
 // Descarga (o toma de la caché) los datos de una liga y dibuja sus tablas.
 export async function LeagueSection({
@@ -38,10 +40,23 @@ export async function LeagueSection({
   const matches = hideIfEmpty ? data.upcoming.filter((m) => m.soon) : data.upcoming;
   if (hideIfEmpty && matches.length === 0) return null;
 
+  if (!showResults) return <PicksGroup league={league} matches={matches} showLeagueLink />;
+
+  // Página de la liga: En vivo arriba, picks en medio y resultados recientes abajo,
+  // los dos con lo que predijo el modelo antes del partido.
+  const [live, saved] = await Promise.all([
+    getLiveMatches(league, data),
+    getSavedPredictions(
+      league.id,
+      data.finished.filter((m) => m.status === "final").map((m) => m.id),
+    ),
+  ]);
+  const liveIds = new Set(live.map((m) => m.id));
   return (
     <>
-      <PicksGroup league={league} matches={matches} showLeagueLink={!showResults} />
-      {showResults && <ResultsGroup matches={data.finished} />}
+      <LiveGroup league={league} matches={live} />
+      <PicksGroup league={league} matches={matches.filter((m) => !liveIds.has(m.id))} />
+      <ResultsGroup matches={data.finished} saved={saved} />
     </>
   );
 }
