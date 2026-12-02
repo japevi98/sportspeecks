@@ -123,6 +123,8 @@ function PickCell({ m }: { m: UpcomingMatch }) {
   return (
     <div className="space-y-1">
       {p.side ? <LegLine leg={p.side} /> : p.noPick && <NoPickLine leg={p.noPick} />}
+      {/* El hándicap del modelo, si el pick de arriba no es ya un hándicap */}
+      {p.spread && (p.side ?? p.noPick)?.market !== "spread" && <SpreadLine leg={p.spread} />}
       {p.total ? <LegLine leg={p.total} /> : p.totalNoPick && <NoPickLine leg={p.totalNoPick} />}
       <div className="text-[11px] text-muted">
         {p.projTotal !== undefined && <>Total esperado {p.projTotal.toFixed(1)} · </>}
@@ -162,6 +164,23 @@ function LegLine({ leg }: { leg: PickLeg }) {
         </span>
       )}
       {leg.tag === "valor" && g && leg.grade !== "caro" && <span title="EV ≥ 5 % y cerca de lo que dice la casa">💰</span>}
+    </div>
+  );
+}
+
+/** Hándicap que tomaría el modelo (solo dato si no es 🟢/🟡). */
+function SpreadLine({ leg }: { leg: PickLeg }) {
+  const g = leg.grade ? GRADE[leg.grade] : undefined;
+  return (
+    <div
+      className="text-xs text-muted"
+      title="El lado del hándicap que el modelo ve más probable. En NBA y NFL la casa pone la línea para que quede casi 50/50, por eso casi nunca llega a 🟢 (66 %)."
+    >
+      Hándicap: {g ? `${g.icon} ` : ""}
+      <span className="font-semibold text-text">{leg.label}</span> {leg.prob}%
+      {leg.odds !== undefined && <> a {fmtOdds(leg.odds)}</>}
+      {g && leg.grade !== "no" && <> · {g.text}</>}
+      {leg.blocked && <div>Regla: {leg.blocked}</div>}
     </div>
   );
 }

@@ -66,6 +66,12 @@ export type MatchPick = {
   totalNoPick?: PickLeg;
   /** Todas las opciones con momio y su etiqueta (las usa el parlay del día) */
   options: PickLeg[];
+  /**
+   * El hándicap que tomaría el modelo (el lado más probable de la línea de la casa),
+   * aunque no llegue a 🟢. Solo informativo: en NBA/NFL la casa pone la línea para
+   * que quede ~50/50, así que casi nunca llega a 66 %.
+   */
+  spread?: PickLeg;
   /** Total de goles/puntos que espera el modelo */
   projTotal?: number;
   /** De dónde salen los momios ("DraftKings") */
@@ -416,5 +422,6 @@ export function buildPick(m: PickInput): MatchPick {
     total = o.prob >= u.prob ? o : u; // sin momio: solo informativo
   }
 
-  return { side, total, noPick, totalNoPick, options, projTotal: dists.projTotal, provider: lines?.provider };
+  const spread = sides.filter((l) => l.market === "spread").sort((a, b) => b.prob - a.prob)[0];
+  return { side, total, noPick, totalNoPick, options, spread, projTotal: dists.projTotal, provider: lines?.provider };
 }
