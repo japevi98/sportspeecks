@@ -38,13 +38,18 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
       const l = m.pick?.total ?? m.pick?.totalNoPick;
       return l?.market === "total" && l.line !== undefined ? l : undefined;
     });
+    const spreads = up.map((m) => {
+      const l = m.pick?.spread;
+      return l?.market === "spread" && l.team && l.line !== undefined ? l : undefined;
+    });
     // unnest() convierte listas en filas: así guardamos todos en una sola consulta.
     await sql.query(
       `INSERT INTO predictions (league_id, event_id, season, kickoff, home, away, hp, dp, ap, rec, confidence, alert,
                                model_hp, model_dp, model_ap, mkt_hp, mkt_dp, mkt_ap, mkt_source,
                                side_label, side_market, side_team, side_line, side_prob, side_odds, side_grade, side_is_pick,
                                total_label, total_kind, total_line, total_prob, total_odds, total_grade, total_is_pick,
-                               xg_home, xg_away, proj_total, side_raw_prob, total_raw_prob)
+                               xg_home, xg_away, proj_total, side_raw_prob, total_raw_prob,
+                               spread_label, spread_team, spread_line, spread_prob, spread_raw_prob, spread_odds, spread_grade)
        SELECT $1, * FROM unnest($2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::text[],
                                 $7::smallint[], $8::smallint[], $9::smallint[], $10::text[], $11::text[], $12::text[],
                                 $13::smallint[], $14::smallint[], $15::smallint[],
@@ -52,7 +57,9 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
                                 $20::text[], $21::text[], $22::text[], $23::real[], $24::smallint[], $25::smallint[],
                                 $26::text[], $27::boolean[],
                                 $28::text[], $29::text[], $30::real[], $31::smallint[], $32::smallint[], $33::text[],
-                                $34::boolean[], $35::real[], $36::real[], $37::real[], $38::smallint[], $39::smallint[])
+                                $34::boolean[], $35::real[], $36::real[], $37::real[], $38::smallint[], $39::smallint[],
+                                $40::text[], $41::text[], $42::real[], $43::smallint[], $44::smallint[], $45::smallint[],
+                                $46::text[])
        ON CONFLICT (league_id, event_id) DO UPDATE SET
          season = EXCLUDED.season, kickoff = EXCLUDED.kickoff, home = EXCLUDED.home, away = EXCLUDED.away,
          hp = EXCLUDED.hp, dp = EXCLUDED.dp, ap = EXCLUDED.ap, rec = EXCLUDED.rec,
@@ -68,6 +75,9 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
          total_is_pick = EXCLUDED.total_is_pick,
          xg_home = EXCLUDED.xg_home, xg_away = EXCLUDED.xg_away, proj_total = EXCLUDED.proj_total,
          side_raw_prob = EXCLUDED.side_raw_prob, total_raw_prob = EXCLUDED.total_raw_prob,
+         spread_label = EXCLUDED.spread_label, spread_team = EXCLUDED.spread_team, spread_line = EXCLUDED.spread_line,
+         spread_prob = EXCLUDED.spread_prob, spread_raw_prob = EXCLUDED.spread_raw_prob,
+         spread_odds = EXCLUDED.spread_odds, spread_grade = EXCLUDED.spread_grade,
          updated_at = now()
        -- una vez que el partido empezó, la predicción queda congelada
        WHERE predictions.result IS NULL AND predictions.kickoff > now()`,
@@ -117,6 +127,14 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
         up.map((m) => m.pick?.projTotal ?? null),
         sides.map((l) => l?.rawProb ?? l?.prob ?? null),
         totals.map((l) => l?.rawProb ?? l?.prob ?? null),
+        // Hándicap del modelo (aunque no sea pick)
+        spreads.map((l) => l?.label ?? null),
+        spreads.map((l) => l?.team ?? null),
+        spreads.map((l) => l?.line ?? null),
+        spreads.map((l) => l?.prob ?? null),
+        spreads.map((l) => l?.rawProb ?? l?.prob ?? null),
+        spreads.map((l) => l?.odds ?? null),
+        spreads.map((l) => l?.grade ?? null),
       ],
     );
   }
@@ -139,6 +157,12 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
                   THEN 'win' ELSE 'lose' END
            WHEN p.side_market = 'spread' THEN
              CASE sign((CASE p.side_team WHEN 'home' THEN r.hs - r.aws ELSE r.aws - r.hs END) + p.side_line)
+               WHEN 1 THEN 'win' WHEN 0 THEN 'push' ELSE 'lose' END
+         END,
+         -- Hándicap del modelo: misma regla (diferencia del equipo + línea)
+         spread_result = CASE
+           WHEN p.spread_team IS NOT NULL AND p.spread_line IS NOT NULL THEN
+             CASE sign((CASE p.spread_team WHEN 'home' THEN r.hs - r.aws ELSE r.aws - r.hs END) + p.spread_line)
                WHEN 1 THEN 'win' WHEN 0 THEN 'push' ELSE 'lose' END
          END,
          -- Over/under: total del partido contra la línea
@@ -193,6 +217,8 @@ export type SeasonStats = {
   pinnacle: { n: number; brier: number | null; ours: number | null };
   /** Over/under del modelo (el más probable de cada partido). Desde el 1 dic 2026. */
   ou: Tally;
+  /** Hándicap del modelo (el lado más probable, aunque no sea pick). Desde el 2 dic 2026. */
+  spread: Tally;
   /** Picks 🟢 (Derecha o Pierna de parlay, de resultado o de over/under) y la ganancia apostando 1 unidad a cada uno */
   green: Tally & { profit: number };
   from: string;
@@ -236,6 +262,8 @@ export type RecentPrediction = {
   alert: string | null;
   side: SavedLeg | null;
   total: SavedLeg | null;
+  /** Hándicap del modelo (solo dato). Desde el 2 dic 2026. */
+  spread: SavedLeg | null;
 };
 
 /** Una fila de la tabla de calibración: partidos de una liga/temporada en un rango de probabilidad. */
@@ -284,6 +312,10 @@ export async function getTrackerStats(): Promise<{
            + (dp / 100.0 - (result = 'Empate')::int) ^ 2
            + (ap / 100.0 - (result = 'Visitante')::int) ^ 2 )
           FILTER (WHERE result IS NOT NULL AND mkt_source = 'Pinnacle' AND mkt_hp IS NOT NULL) AS pin_ours,
+        -- Hándicap del modelo (desde el 2 dic 2026)
+        count(*) FILTER (WHERE spread_result IS NOT NULL)::int AS sp_n,
+        count(*) FILTER (WHERE spread_result = 'win')::int AS sp_wins,
+        count(*) FILTER (WHERE spread_result = 'push')::int AS sp_pushes,
         min(kickoff) AS first_game, max(kickoff) AS last_game
       FROM predictions
       GROUP BY league_id, season`,
@@ -349,6 +381,7 @@ export async function getTrackerStats(): Promise<{
       brier: r.pin_brier === null ? null : Number(r.pin_brier),
       ours: r.pin_ours === null ? null : Number(r.pin_ours),
     },
+    spread: { n: Number(r.sp_n), wins: Number(r.sp_wins), pushes: Number(r.sp_pushes) },
     ...(() => {
       const x = extra.get(`${r.league_id}|${r.season}`);
       return {
@@ -398,7 +431,22 @@ type DbRow = Record<string, unknown>;
 const numOrNull = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
 /** Lee de una fila de la base de datos el pick de resultado y el over/under guardados. */
-function savedLegs(r: DbRow): { side: SavedLeg | null; total: SavedLeg | null } {
+function savedLegs(r: DbRow): { side: SavedLeg | null; total: SavedLeg | null; spread: SavedLeg | null } {
+  const spread: SavedLeg | null = r.spread_label
+    ? {
+        label: String(r.spread_label),
+        prob: numOrNull(r.spread_prob),
+        odds: numOrNull(r.spread_odds),
+        grade: r.spread_grade ? String(r.spread_grade) : null,
+        // Se muestra con su etiqueta si era 🟢/🟡; si no, como "solo dato" 🔴
+        isPick: r.spread_grade === "derecha" || r.spread_grade === "parlay" || r.spread_grade === "caro",
+        result: r.spread_result ? (String(r.spread_result) as LegResult) : null,
+        market: "spread",
+        team: r.spread_team === "home" || r.spread_team === "away" ? r.spread_team : null,
+        line: numOrNull(r.spread_line),
+        kind: null,
+      }
+    : null;
   const legOf = (p: "side" | "total"): SavedLeg | null =>
     r[`${p}_label`]
       ? {
@@ -414,7 +462,7 @@ function savedLegs(r: DbRow): { side: SavedLeg | null; total: SavedLeg | null } 
           kind: p === "total" ? (r.total_kind === "under" ? "under" : "over") : null,
         }
       : null;
-  return { side: legOf("side"), total: legOf("total") };
+  return { side: legOf("side"), total: legOf("total"), spread };
 }
 
 // ── Predicción guardada de partidos en vivo o terminados ──
@@ -430,6 +478,7 @@ export type SavedPrediction = {
   hit: boolean | null;
   side: SavedLeg | null;
   total: SavedLeg | null;
+  spread: SavedLeg | null;
   xgHome: number | null;
   xgAway: number | null;
   projTotal: number | null;
@@ -471,7 +520,7 @@ export async function getSavedPredictions(leagueId: string, eventIds: string[]):
 export type ModelPulse = {
   sportId: string;
   /** Últimos 7 días */
-  week: { settled: number; hits: number; ou: Tally; green: Tally & { profit: number } };
+  week: { settled: number; hits: number; ou: Tally; spread: Tally; green: Tally & { profit: number } };
   /** Temporada actual completa (todas las ligas del deporte) */
   season: { settled: number; hits: number };
 };
@@ -482,7 +531,10 @@ export async function getModelPulse(): Promise<{ sports: ModelPulse[]; lastSettl
   const sql = getSql();
   const [weekRows, legRows, seasonRows, lastRows] = await Promise.all([
     sql`
-      SELECT league_id, count(*)::int AS settled, count(*) FILTER (WHERE hit)::int AS hits
+      SELECT league_id, count(*)::int AS settled, count(*) FILTER (WHERE hit)::int AS hits,
+        count(*) FILTER (WHERE spread_result IS NOT NULL)::int AS sp_n,
+        count(*) FILTER (WHERE spread_result = 'win')::int AS sp_wins,
+        count(*) FILTER (WHERE spread_result = 'push')::int AS sp_pushes
       FROM predictions WHERE result IS NOT NULL AND kickoff > now() - interval '7 days'
       GROUP BY league_id`,
     sql`
@@ -531,6 +583,7 @@ export async function getModelPulse(): Promise<{ sports: ModelPulse[]; lastSettl
         settled: add(week, "settled"),
         hits: add(week, "hits"),
         ou: { n: add(legs, "ou_n"), wins: add(legs, "ou_wins"), pushes: add(legs, "ou_pushes") },
+        spread: { n: add(week, "sp_n"), wins: add(week, "sp_wins"), pushes: add(week, "sp_pushes") },
         green: { n: add(legs, "g_n"), wins: add(legs, "g_wins"), pushes: add(legs, "g_pushes"), profit: add(legs, "g_profit") },
       },
       season: { settled: add(season, "settled"), hits: add(season, "hits") },

@@ -76,11 +76,18 @@ export function ensureSchema() {
       ADD COLUMN IF NOT EXISTS xg_home real, ADD COLUMN IF NOT EXISTS xg_away real,
       ADD COLUMN IF NOT EXISTS proj_total real,
       ADD COLUMN IF NOT EXISTS side_raw_prob smallint, ADD COLUMN IF NOT EXISTS total_raw_prob smallint`;
+    // Desde el 2 dic 2026: el hándicap del modelo (el lado más probable de la línea
+    // de la casa), aunque no sea pick, para medir si le atina y que el parche aprenda.
+    await sql`ALTER TABLE predictions
+      ADD COLUMN IF NOT EXISTS spread_label text, ADD COLUMN IF NOT EXISTS spread_team text,
+      ADD COLUMN IF NOT EXISTS spread_line real, ADD COLUMN IF NOT EXISTS spread_prob smallint,
+      ADD COLUMN IF NOT EXISTS spread_raw_prob smallint, ADD COLUMN IF NOT EXISTS spread_odds smallint,
+      ADD COLUMN IF NOT EXISTS spread_grade text, ADD COLUMN IF NOT EXISTS spread_result text`;
     // Arreglo: algunos partidos (aplazados o que ESPN marcó raro) se calificaron
     // ANTES de jugarse, con 0-0. Una calificación hecha antes del inicio no puede
     // ser real: se borra y se vuelve a calificar cuando de verdad termine.
     await sql`UPDATE predictions SET result = NULL, hit = NULL, home_score = NULL, away_score = NULL,
-      side_result = NULL, total_result = NULL, settled_at = NULL
+      side_result = NULL, total_result = NULL, spread_result = NULL, settled_at = NULL
       WHERE settled_at IS NOT NULL AND settled_at < kickoff`;
 
     // Tracker de apuestas (Fase 4).

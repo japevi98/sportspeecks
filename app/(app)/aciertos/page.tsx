@@ -125,6 +125,7 @@ function CurrentTab({
         />
         <Stat label="Pendientes" value={String(total.pending)} detail="Partidos por jugarse" />
         <Stat label="Over/Under" value={tallyPct(total.ou)} detail={tallyDetail(total.ou, "Desde el 1 dic")} />
+        <Stat label="Hándicap" value={tallyPct(total.spread)} detail={tallyDetail(total.spread, "Desde el 2 dic")} />
         <Stat
           label="Picks 🟢"
           value={tallyPct(total.green)}
@@ -153,8 +154,9 @@ function CurrentTab({
       <h2 className="mt-8 mb-1 text-base font-bold text-brand">Últimas predicciones calificadas</h2>
       <p className="mb-3 text-xs text-muted">
         Por deporte. <b>1X2</b> = quién gana según el modelo. <b>Pick</b> = la apuesta recomendada (ML o hándicap).{" "}
-        <b>Over/Under</b> = el total que el modelo veía más probable. 🔴 = no era pick, solo lo más probable. El pick y el
-        over/under se califican desde el 1 dic 2026 (antes no se guardaban).
+        <b>Over/Under</b> = el total que el modelo veía más probable. <b>Hándicap</b> = el lado del hándicap que el modelo
+        veía más probable (solo dato, aunque no fuera pick). 🔴 = no era pick, solo lo más probable. El pick y el
+        over/under se califican desde el 1 dic 2026 y el hándicap desde el 2 dic (antes no se guardaban).
       </p>
       {recent.length === 0 ? (
         <Empty>Aún no termina ningún partido con predicción guardada.</Empty>
@@ -179,7 +181,7 @@ function CurrentTab({
 function RecentTable({ rows }: { rows: RecentPrediction[] }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
-      <table className="w-full min-w-[820px] border-collapse text-sm">
+      <table className="w-full min-w-[960px] border-collapse text-sm">
         <thead>
           <tr className="bg-card2 text-xs text-muted">
             <th className="px-3 py-2 text-left font-semibold">Partido</th>
@@ -188,6 +190,7 @@ function RecentTable({ rows }: { rows: RecentPrediction[] }) {
             <th className="px-3 py-2 text-left font-semibold">1X2</th>
             <th className="px-3 py-2 text-left font-semibold">Pick</th>
             <th className="px-3 py-2 text-left font-semibold">Over/Under</th>
+            <th className="px-3 py-2 text-left font-semibold">Hándicap</th>
           </tr>
         </thead>
         <tbody>
@@ -213,6 +216,9 @@ function RecentTable({ rows }: { rows: RecentPrediction[] }) {
               </td>
               <td className="px-3 py-2">
                 <LegResultCell leg={r.total} />
+              </td>
+              <td className="px-3 py-2">
+                <LegResultCell leg={r.spread} />
               </td>
             </tr>
           ))}
@@ -251,7 +257,7 @@ type Row = Omit<SeasonStats, "leagueId" | "from" | "to"> & { key: string; name: 
 function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: boolean }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
-      <table className="w-full min-w-[900px] border-collapse text-sm">
+      <table className="w-full min-w-[980px] border-collapse text-sm">
         <thead>
           <tr className="bg-card2 text-xs text-muted">
             <th className="px-3 py-2 text-left font-semibold">Nombre</th>
@@ -262,6 +268,7 @@ function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: bo
             <th className="px-3 py-2 font-semibold">🔴 Baja</th>
             <th className="px-3 py-2 font-semibold">⚠️ Con alerta</th>
             <th className="px-3 py-2 font-semibold">Over/Under</th>
+            <th className="px-3 py-2 font-semibold">Hándicap</th>
             <th className="px-3 py-2 font-semibold">Picks 🟢</th>
             <th className="px-3 py-2 font-semibold">Brier</th>
             <th className="px-3 py-2 font-semibold">Brier Pinnacle</th>
@@ -293,6 +300,9 @@ function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: bo
               </td>
               <td className="px-3 py-2 text-center tabular-nums">
                 {tallyPct(r.ou)} <span className="text-xs text-muted">{tallyDetail(r.ou, "")}</span>
+              </td>
+              <td className="px-3 py-2 text-center tabular-nums" title="El lado del hándicap que el modelo veía más probable (aunque no fuera pick)">
+                {tallyPct(r.spread)} <span className="text-xs text-muted">{tallyDetail(r.spread, "")}</span>
               </td>
               <td className="px-3 py-2 text-center tabular-nums" title="Picks 🟢 (Derecha o Pierna de parlay) y ganancia apostando 1 unidad a cada uno">
                 {tallyPct(r.green)}{" "}
@@ -407,6 +417,7 @@ function sum(rows: SeasonStats[]): Omit<Row, "key" | "name" | "season"> {
       total: rows.reduce((a, r) => a + r.alerted.total, 0),
     },
     ou: addTally(rows.map((r) => r.ou)),
+    spread: addTally(rows.map((r) => r.spread)),
     green: { ...addTally(rows.map((r) => r.green)), profit: rows.reduce((a, r) => a + r.green.profit, 0) },
     pinnacle: (() => {
       const pin = rows.filter((r) => r.pinnacle.n > 0);

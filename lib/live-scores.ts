@@ -93,6 +93,7 @@ export function fromUpcoming(m: UpcomingMatch): SavedPrediction {
     hit: null,
     side: p ? (p.side ? toSaved(p.side, true) : toSaved(p.noPick, false)) : null,
     total: p ? (p.total ? toSaved(p.total, true) : toSaved(p.totalNoPick, false)) : null,
+    spread: p?.spread ? toSaved(p.spread, ["derecha", "parlay", "caro"].includes(p.spread.grade ?? "")) : null,
     xgHome: m.xg?.home ?? null,
     xgAway: m.xg?.away ?? null,
     projTotal: p?.projTotal ?? null,

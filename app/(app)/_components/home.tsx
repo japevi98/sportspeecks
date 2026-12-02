@@ -249,12 +249,13 @@ function Pulse({ pulse }: { pulse: Awaited<ReturnType<typeof getModelPulse>> }) 
     <div className="mt-4">
       <div className="mb-1 text-xs font-bold text-muted uppercase">Aciertos de los últimos 7 días</div>
       <div className="overflow-x-auto rounded-md border border-line">
-        <table className="w-full min-w-[560px] border-collapse text-sm">
+        <table className="w-full min-w-[640px] border-collapse text-sm">
           <thead>
             <tr className="bg-card2 text-xs text-muted">
               <th className="px-3 py-1.5 text-left font-semibold">Deporte</th>
               <th className="px-3 py-1.5 font-semibold">1X2</th>
               <th className="px-3 py-1.5 font-semibold">Over/Under</th>
+              <th className="px-3 py-1.5 font-semibold">Hándicap</th>
               <th className="px-3 py-1.5 font-semibold">Picks 🟢</th>
               <th className="px-3 py-1.5 font-semibold">1X2 temporada</th>
             </tr>
@@ -272,6 +273,7 @@ function Pulse({ pulse }: { pulse: Awaited<ReturnType<typeof getModelPulse>> }) 
                     {s.week.settled ? `${pct(s.week.hits, s.week.settled)} (${s.week.hits}/${s.week.settled})` : "—"}
                   </td>
                   <td className="px-3 py-1.5 text-center tabular-nums">{tally(s.week.ou)}</td>
+                  <td className="px-3 py-1.5 text-center tabular-nums">{tally(s.week.spread)}</td>
                   <td className="px-3 py-1.5 text-center tabular-nums">
                     {tally(g)}{" "}
                     {g.n > 0 && (
@@ -290,7 +292,7 @@ function Pulse({ pulse }: { pulse: Awaited<ReturnType<typeof getModelPulse>> }) 
       </div>
       <div className="mt-1 text-[11px] text-muted">
         {pulse.lastSettled && <>Último partido calificado: {timeFmt.format(Date.parse(pulse.lastSettled))} · </>}
-        {pulse.newResults24h} resultados nuevos en 24 h. O/U y picks 🟢 cuentan desde el 1 dic 2026.
+        {pulse.newResults24h} resultados nuevos en 24 h. O/U y picks 🟢 cuentan desde el 1 dic 2026; hándicap, desde el 2 dic.
       </div>
     </div>
   );

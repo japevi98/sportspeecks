@@ -126,9 +126,15 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
         WHERE result IS NOT NULL AND model_hp IS NOT NULL AND mkt_hp IS NOT NULL
           AND kickoff > now() - make_interval(days => ${WINDOW_DAYS})`,
     // Hándicaps y over/unders: % original (sin ajuste) contra lo que pasó
-    sql`SELECT league_id, 'spread' AS kind, side_raw_prob AS p, side_result AS res FROM predictions
-          WHERE side_market = 'spread' AND side_result IN ('win', 'lose') AND side_raw_prob IS NOT NULL
+    // Hándicaps: el hándicap del modelo (desde el 2 dic, uno por partido) y, en
+    // partidos viejos sin ese dato, el pick de resultado cuando era hándicap.
+    sql`SELECT league_id, 'spread' AS kind, spread_raw_prob AS p, spread_result AS res FROM predictions
+          WHERE spread_result IN ('win', 'lose') AND spread_raw_prob IS NOT NULL
             AND kickoff > now() - make_interval(days => ${WINDOW_DAYS})
+        UNION ALL
+        SELECT league_id, 'spread', side_raw_prob, side_result FROM predictions
+          WHERE spread_result IS NULL AND side_market = 'spread' AND side_result IN ('win', 'lose')
+            AND side_raw_prob IS NOT NULL AND kickoff > now() - make_interval(days => ${WINDOW_DAYS})
         UNION ALL
         SELECT league_id, 'total', total_raw_prob, total_result FROM predictions
           WHERE total_result IN ('win', 'lose') AND total_raw_prob IS NOT NULL
@@ -146,8 +152,8 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
     sql`SELECT league_id, count(*)::int AS n, count(*) FILTER (WHERE hit)::int AS hits,
           count(*) FILTER (WHERE total_result IN ('win','lose'))::int AS ou_n,
           count(*) FILTER (WHERE total_result = 'win')::int AS ou_wins,
-          count(*) FILTER (WHERE side_market = 'spread' AND side_result IN ('win','lose'))::int AS sp_n,
-          count(*) FILTER (WHERE side_market = 'spread' AND side_result = 'win')::int AS sp_wins
+          count(*) FILTER (WHERE coalesce(spread_result, CASE WHEN side_market = 'spread' THEN side_result END) IN ('win','lose'))::int AS sp_n,
+          count(*) FILTER (WHERE coalesce(spread_result, CASE WHEN side_market = 'spread' THEN side_result END) = 'win')::int AS sp_wins
         FROM predictions WHERE settled_at > now() - interval '24 hours' GROUP BY league_id`,
   ]);
 
