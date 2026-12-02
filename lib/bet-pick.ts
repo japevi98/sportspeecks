@@ -261,7 +261,10 @@ function leg(label: string, r: { win: number; push: number; lose: number }, odds
 function applyShift(l: PickLeg, shift: number | undefined) {
   l.rawProb = l.prob;
   if (!shift) return;
-  l.prob = Math.min(99, Math.max(1, Math.round(l.prob + shift)));
+  // El parche mide al lado que el modelo favorece (≥ 50 %): si se quedaba corto,
+  // ese lado sube y el contrario baja lo mismo (los dos siguen sumando 100).
+  const dir = l.prob >= 50 ? 1 : -1;
+  l.prob = Math.min(99, Math.max(1, Math.round(l.prob + dir * shift)));
   if (l.odds === undefined) return;
   const p = l.prob / 100;
   l.ev = p * (decimal(l.odds) - 1) - (1 - p);
