@@ -1,6 +1,7 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import type { League } from "@/lib/leagues";
-import type { PickGrade, PickLeg } from "@/lib/bet-pick";
+import type { MatchPick, PickGrade, PickLeg } from "@/lib/bet-pick";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
 import {
   confidenceOf,
@@ -9,13 +10,15 @@ import {
   type UpcomingMatch,
 } from "@/lib/picks";
 
-// Tabla de picks al estilo Monday: cada liga es un "grupo" con su barra de
-// color a la izquierda, y la columna Confianza es una celda llena de color.
+// Tabla de picks con estilo "vidrio". Cada liga es un panel; cada partido es
+// una fila con 6 columnas:
+//   Partido · Probabilidad · Ganador (con su confianza) · Pick ML · Pick Hándicap · Pick O/U
+// En celular, en vez de tabla, cada partido es una tarjeta (no hay que deslizar).
 
-const CONF: Record<Confidence, { label: string; cell: string; dot: string }> = {
-  alta: { label: "Alta", cell: "bg-brand text-black", dot: "bg-brand" },
-  media: { label: "Media", cell: "bg-warn text-black", dot: "bg-warn" },
-  baja: { label: "Baja", cell: "bg-danger text-white", dot: "bg-danger" },
+const CONF: Record<Confidence, { label: string; pill: string; dot: string }> = {
+  alta: { label: "Alta", pill: "bg-brand text-black", dot: "bg-brand" },
+  media: { label: "Media", pill: "bg-warn text-black", dot: "bg-warn" },
+  baja: { label: "Baja", pill: "bg-danger text-white", dot: "bg-danger" },
 };
 
 export function PicksGroup({
@@ -33,103 +36,211 @@ export function PicksGroup({
       {matches.length === 0 ? (
         <Empty>No hay partidos en los próximos días.</Empty>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
-          <table className="w-full min-w-[920px] border-collapse text-sm">
-            <thead>
-              <tr className="bg-card2 text-xs text-muted">
-                <Th className="sticky left-0 z-10 bg-card2 text-left">Partido</Th>
-                <Th className="text-left">Fecha</Th>
-                <Th>Local %</Th>
-                <Th>Empate %</Th>
-                <Th>Visita %</Th>
-                <Th>Recomendación</Th>
-                <Th>Confianza</Th>
-                <Th className="text-left">Pick recomendado</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {matches.map((m) => (
-                <PickRow key={m.id} m={m} leagueId={league.id} />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          {/* Computadora: tabla */}
+          <div className="glass hidden overflow-x-auto rounded-2xl border border-line md:block">
+            <table className="w-full min-w-[1000px] border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-line text-[11px] tracking-wide text-muted uppercase">
+                  <Th className="text-left">Partido</Th>
+                  <Th>Probabilidad</Th>
+                  <Th>Ganador</Th>
+                  <Th className="text-left">Pick ML</Th>
+                  <Th className="text-left">Pick hándicap</Th>
+                  <Th className="text-left">Pick over/under</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {matches.map((m) => (
+                  <PickRow key={m.id} m={m} leagueId={league.id} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Celular: tarjetas */}
+          <div className="space-y-3 md:hidden">
+            {matches.map((m) => (
+              <PickCard key={m.id} m={m} leagueId={league.id} />
+            ))}
+          </div>
+        </>
       )}
     </section>
   );
 }
 
 function PickRow({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
-  const conf = CONF[confidenceOf(m)];
-  const best = Math.max(m.hp, m.dp, m.ap);
+  const legs = pickLegs(m.pick);
   return (
-    <tr className="border-t border-line bg-card hover:bg-card2">
-      {/* "sticky": en celular, al deslizar la tabla a los lados, el nombre del partido se queda fijo */}
-      <td className="sticky left-0 z-10 min-w-[210px] bg-inherit px-3 py-2">
-        <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
-        {m.note && <div className="text-xs text-muted">{m.note}</div>}
-        {m.market && <MarketLine m={m} />}
-        {PROPS_LEAGUES.includes(leagueId) && (
-          <Link href={`/partido/${leagueId}/${m.id}`} className="mt-1 inline-block text-xs font-semibold text-brand hover:underline">
-            📊 Ver props →
-          </Link>
-        )}
-        {m.alerts.map((a, i) => (
-          <div
-            key={i}
-            className={`mt-1 rounded px-1.5 py-0.5 text-xs font-semibold ${a.level === "alta" ? "bg-danger/15 text-danger" : "bg-warn/15 text-warn"}`}
-          >
-            ⚠️ {a.side === "home" ? m.home : m.away}: {a.text}
-          </div>
-        ))}
-        {/* En celular, la confianza también se ve aquí sin tener que deslizar */}
-        <div className="mt-1 flex items-center gap-1.5 text-xs text-muted md:hidden">
-          <span className={`h-2 w-2 rounded-full ${conf.dot}`} />
-          {conf.label} · {m.rec} {recProbability(m)}%
-        </div>
-        {/* En celular, el pick recomendado también aquí, sin deslizar */}
-        {m.pick && (
-          <div className="mt-1 md:hidden">
-            <PickCell m={m} />
-          </div>
-        )}
+    <tr className="border-t border-line/70 align-top transition-colors first:border-t-0 hover:bg-white/[0.03]">
+      <td className="min-w-[230px] px-3 py-3">
+        <MatchInfo m={m} leagueId={leagueId} />
       </td>
-      <td className="px-3 py-2 whitespace-nowrap text-muted">{m.date}</td>
-      <ProbCell value={m.hp} best={m.hp === best} />
-      {/* En deportes sin empate (NBA) dp = 0 → se muestra un guion */}
-      {m.dp > 0 ? <ProbCell value={m.dp} best={m.dp === best} /> : <td className="px-3 py-2 text-center text-muted">—</td>}
-      <ProbCell value={m.ap} best={m.ap === best} />
-      <td className="px-3 py-2 text-center">
-        <span className="inline-block rounded-full border border-line bg-card2 px-2.5 py-0.5 font-semibold whitespace-nowrap">
-          {m.rec} · {recProbability(m)}%
-        </span>
+      <td className="w-44 px-3 py-3">
+        <ProbBar m={m} />
       </td>
-      {/* Celda llena de color, como los "status" de Monday */}
-      <td className={`w-28 px-3 py-2 text-center font-bold ${conf.cell}`} title={m.alerts.length ? "Hay alertas de alineación o bajas: revisa antes de apostar" : undefined}>
-        {m.alerts.length > 0 && "⚠️ "}
-        {conf.label}
+      <td className="w-36 px-3 py-3 text-center">
+        <Winner m={m} />
       </td>
-      <td className="min-w-[210px] px-3 py-2">
-        <PickCell m={m} />
+      <td className="min-w-[150px] px-3 py-3">
+        <PickBox leg={legs.ml} main={legs.main} />
+      </td>
+      <td className="min-w-[150px] px-3 py-3">
+        <PickBox leg={legs.spread} main={legs.main} />
+      </td>
+      <td className="min-w-[160px] px-3 py-3">
+        <PickBox leg={legs.total} />
+        <PickFooter pick={m.pick} />
       </td>
     </tr>
   );
 }
 
-/** Columna final: la mejor apuesta de resultado y el mejor over/under (solo 🟢 o 🟡). */
-function PickCell({ m }: { m: UpcomingMatch }) {
-  const p = m.pick;
-  if (!p) return <span className="text-xs text-muted">—</span>;
+function PickCard({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
+  const legs = pickLegs(m.pick);
   return (
-    <div className="space-y-1">
-      {p.side ? <LegLine leg={p.side} /> : p.noPick && <NoPickLine leg={p.noPick} />}
-      {/* El hándicap del modelo, si el pick de arriba no es ya un hándicap */}
-      {p.spread && (p.side ?? p.noPick)?.market !== "spread" && <SpreadLine leg={p.spread} />}
-      {p.total ? <LegLine leg={p.total} /> : p.totalNoPick && <NoPickLine leg={p.totalNoPick} />}
-      <div className="text-[11px] text-muted">
-        {p.projTotal !== undefined && <>Total esperado {p.projTotal.toFixed(1)} · </>}
-        {p.provider ? `momios ${p.provider}` : "sin momios todavía"}
+    <div className="glass space-y-3 rounded-2xl border border-line p-3">
+      <div className="flex items-start justify-between gap-3">
+        <MatchInfo m={m} leagueId={leagueId} />
+        <Winner m={m} />
       </div>
+      <ProbBar m={m} />
+      <div className="divide-y divide-line/70 rounded-xl bg-white/[0.03]">
+        <CardLine label="ML">
+          <PickBox leg={legs.ml} main={legs.main} />
+        </CardLine>
+        <CardLine label="Hándicap">
+          <PickBox leg={legs.spread} main={legs.main} />
+        </CardLine>
+        <CardLine label="O/U">
+          <PickBox leg={legs.total} />
+        </CardLine>
+      </div>
+      <PickFooter pick={m.pick} />
+    </div>
+  );
+}
+
+function CardLine({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex gap-3 px-3 py-2">
+      <span className="w-16 shrink-0 pt-0.5 text-[11px] font-semibold tracking-wide text-muted uppercase">{label}</span>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * Qué apuesta va en cada columna:
+ * - ML y hándicap: el pick del modelo si es de ese tipo; si no, la opción más probable de ese tipo (como dato).
+ * - Over/under: el pick, o la opción más probable si no hay pick.
+ * `main` = la mejor apuesta de resultado del partido (se marca con ⭐).
+ */
+function pickLegs(p?: MatchPick) {
+  if (!p) return {};
+  const of = (market: "ml" | "spread") => {
+    if (p.side?.market === market) return p.side;
+    if (p.noPick?.market === market) return p.noPick;
+    if (market === "spread") return p.spread;
+    return p.options.filter((o) => o.market === "ml").sort((a, b) => b.prob - a.prob)[0];
+  };
+  return { ml: of("ml"), spread: of("spread"), total: p.total ?? p.totalNoPick, main: p.side };
+}
+
+/** Primera columna: cuándo, quién juega y avisos. */
+function MatchInfo({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <div className="text-[11px] text-muted">
+        <span className="font-semibold text-text/80">{m.date}</span>
+        {m.note && <> · {m.note}</>}
+      </div>
+      <div className="space-y-0.5 font-semibold">
+        <TeamLine name={m.home} logo={m.homeLogo} tag="L" />
+        <TeamLine name={m.away} logo={m.awayLogo} tag="V" />
+      </div>
+      {(m.alerts.length > 0 || m.market?.value || m.market?.radar) && (
+        <div className="space-y-1">
+          {m.alerts.map((a, i) => (
+            <Chip key={i} tone={a.level === "alta" ? "danger" : "warn"}>
+              ⚠️ {a.side === "home" ? m.home : m.away}: {a.text}
+            </Chip>
+          ))}
+          {m.market && <MarketChips m={m} />}
+        </div>
+      )}
+      {PROPS_LEAGUES.includes(leagueId) && (
+        <Link href={`/partido/${leagueId}/${m.id}`} className="inline-block text-xs font-semibold text-brand hover:underline">
+          📊 Ver props →
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function TeamLine({ name, logo, tag }: { name: string; logo?: string; tag: string }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="w-3 text-[10px] font-bold text-muted">{tag}</span>
+      <Logo src={logo} />
+      <span className="truncate">{name}</span>
+    </div>
+  );
+}
+
+/** Ganador + confianza en una sola pastilla de color. */
+function Winner({ m }: { m: UpcomingMatch }) {
+  const conf = CONF[confidenceOf(m)];
+  const who = m.rec === "Local" ? m.home : m.rec === "Visitante" ? m.away : "Empate";
+  return (
+    <div
+      className="inline-flex flex-col items-center gap-1"
+      title={m.alerts.length ? "Hay alertas de alineación o bajas: revisa antes de apostar" : "Quién gana según la probabilidad final"}
+    >
+      <span className={`rounded-full px-2.5 py-1 text-xs font-bold whitespace-nowrap tabular-nums shadow-sm ${conf.pill}`}>
+        {m.alerts.length > 0 && "⚠️ "}
+        {recProbability(m)}%
+      </span>
+      <span className="max-w-[8rem] truncate text-xs font-semibold">{who}</span>
+      <span className="text-[10px] text-muted">Confianza {conf.label.toLowerCase()}</span>
+    </div>
+  );
+}
+
+/** Local / Empate / Visita en una barra, y debajo de dónde sale (modelo vs mercado). */
+function ProbBar({ m }: { m: UpcomingMatch }) {
+  const parts = [
+    { k: "L", v: m.hp },
+    ...(m.dp > 0 ? [{ k: "E", v: m.dp }] : []),
+    { k: "V", v: m.ap },
+  ];
+  const best = Math.max(...parts.map((p) => p.v));
+  const mk = m.market;
+  const fmt = (p: { hp: number; dp: number; ap: number }) =>
+    m.dp > 0 ? `${p.hp}·${p.dp}·${p.ap}` : `${p.hp}·${p.ap}`;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex justify-between gap-2 text-xs tabular-nums">
+        {parts.map((p) => (
+          <span key={p.k} className={p.v === best ? "font-bold text-text" : "text-muted"}>
+            <span className="text-[10px] opacity-70">{p.k}</span> {p.v}%
+          </span>
+        ))}
+      </div>
+      <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+        {parts.map((p) => (
+          <div key={p.k} className={p.v === best ? "bg-brand" : "bg-white/15"} style={{ width: `${p.v}%` }} />
+        ))}
+      </div>
+      {mk && (
+        <div
+          className="text-[10px] leading-tight text-muted tabular-nums"
+          title={`Final = mezcla de nuestro modelo y ${mk.source} (sin su margen): 50/50 o lo que haya ajustado el parche diario para esta liga. Todo lo de esta fila usa la final.`}
+        >
+          Modelo {fmt(m.model)} · {mk.source} {fmt(mk)}
+        </div>
+      )}
     </div>
   );
 }
@@ -137,94 +248,81 @@ function PickCell({ m }: { m: UpcomingMatch }) {
 const fmtOdds = (o: number) => (o > 0 ? `+${o}` : `${o}`);
 
 /** Cómo se ve cada etiqueta (ver gradeLeg en lib/bet-pick.ts). */
-const GRADE: Record<PickGrade, { icon: string; text: string; cell: string; tip: string }> = {
-  derecha: { icon: "🟢", text: "Derecha", cell: "bg-brand text-black", tip: "Momio -170 o mejor y probabilidad final de 66 % o más" },
-  parlay: { icon: "🟢", text: "Pierna de parlay", cell: "bg-brand text-black", tip: "Momio -250 o mejor y probabilidad final de 74 % o más" },
-  caro: { icon: "🟡", text: "Seguro pero caro", cell: "bg-warn text-black", tip: "Probabilidad alta, pero el momio de hoy no la paga" },
-  no: { icon: "🔴", text: "No recomendado", cell: "bg-card2 text-muted", tip: "No llega a 66 %: no se recomienda" },
+const GRADE: Record<PickGrade, { icon: string; text: string; badge: string; tip: string }> = {
+  derecha: { icon: "🟢", text: "Derecha", badge: "bg-brand text-black", tip: "Momio -170 o mejor y probabilidad final de 66 % o más" },
+  parlay: { icon: "🟢", text: "Pierna de parlay", badge: "bg-brand text-black", tip: "Momio -250 o mejor y probabilidad final de 74 % o más" },
+  caro: { icon: "🟡", text: "Caro", badge: "bg-warn text-black", tip: "Probabilidad alta, pero el momio de hoy no la paga" },
+  no: { icon: "🔴", text: "Sin pick", badge: "bg-white/10 text-muted", tip: "No llega a 66 %: no se recomienda" },
 };
 
-function LegLine({ leg }: { leg: PickLeg }) {
-  const g = leg.grade ? GRADE[leg.grade] : undefined;
-  let tip = "Probabilidad final. Sin momio para ponerle etiqueta.";
-  if (g) tip = g.tip;
+/**
+ * Una apuesta: arriba qué apostar y a qué momio; abajo el % y la etiqueta.
+ * Si no es 🟢/🟡 (o una regla la bloquea) se ve apagada: es solo un dato.
+ */
+function PickBox({ leg, main }: { leg?: PickLeg; main?: PickLeg }) {
+  if (!leg) return <span className="text-xs text-muted">—</span>;
+  const blocked = Boolean(leg.blocked);
+  const g = leg.grade ? GRADE[blocked ? "no" : leg.grade] : undefined;
+  const isPick = !blocked && (leg.grade === "derecha" || leg.grade === "parlay" || leg.grade === "caro");
+  const star = isPick && leg === main;
+
+  let tip = g ? g.tip : "Probabilidad final. Sin momio para ponerle etiqueta.";
   if (leg.marketProb !== undefined) {
     tip += ` · Final ${leg.prob}% · casa ${leg.marketProb}% (sin su margen)`;
     if (leg.ev !== undefined) tip += ` · EV ${leg.ev > 0 ? "+" : ""}${Math.round(leg.ev * 100)}%`;
   }
+
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-xs" title={tip}>
-      <span className={`rounded px-1.5 py-0.5 font-bold tabular-nums ${g ? g.cell : "bg-card2 text-text"}`}>{leg.prob}%</span>
-      <span className="font-semibold whitespace-nowrap">{leg.label}</span>
-      {leg.odds !== undefined && <span className="text-muted tabular-nums">{fmtOdds(leg.odds)}</span>}
-      {g && (
-        <span className="whitespace-nowrap font-semibold">
-          {g.icon} {g.text}
-          {leg.valeSi !== undefined && <span className="font-normal text-muted"> · vale si {fmtOdds(leg.valeSi)} o mejor</span>}
-        </span>
-      )}
-      {leg.tag === "valor" && g && leg.grade !== "caro" && <span title="EV ≥ 5 % y cerca de lo que dice la casa">💰</span>}
+    <div className={`space-y-1 text-xs ${g && !isPick ? "opacity-60" : ""}`} title={tip}>
+      <div className="flex flex-wrap items-baseline gap-x-1.5">
+        <span className="font-semibold text-text">{leg.label}</span>
+        {leg.odds !== undefined && <span className="text-muted tabular-nums">{fmtOdds(leg.odds)}</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <span className={`rounded-md px-1.5 py-0.5 font-bold tabular-nums ${g ? g.badge : "bg-white/10 text-text"}`}>{leg.prob}%</span>
+        {g ? (
+          <span className="font-semibold whitespace-nowrap">
+            {g.icon} {g.text}
+          </span>
+        ) : (
+          <span className="text-muted">sin momio</span>
+        )}
+        {star && <span title="La mejor apuesta de resultado de este partido">⭐</span>}
+        {isPick && leg.tag === "valor" && leg.grade !== "caro" && <span title="EV ≥ 5 % y cerca de lo que dice la casa">💰</span>}
+      </div>
+      {isPick && leg.valeSi !== undefined && <div className="text-muted">Vale si {fmtOdds(leg.valeSi)} o mejor</div>}
+      {blocked && <div className="text-muted">🚫 Regla: {leg.blocked}</div>}
     </div>
   );
 }
 
-/** Hándicap que tomaría el modelo (solo dato si no es 🟢/🟡). */
-function SpreadLine({ leg }: { leg: PickLeg }) {
-  const g = leg.grade ? GRADE[leg.grade] : undefined;
+/** Pie del partido: total esperado y de qué casa son los momios. */
+function PickFooter({ pick }: { pick?: MatchPick }) {
+  if (!pick) return null;
   return (
-    <div
-      className="text-xs text-muted"
-      title="El lado del hándicap que el modelo ve más probable. En NBA y NFL la casa pone la línea para que quede casi 50/50, por eso casi nunca llega a 🟢 (66 %)."
-    >
-      Hándicap: {g ? `${g.icon} ` : ""}
-      <span className="font-semibold text-text">{leg.label}</span> {leg.prob}%
-      {leg.odds !== undefined && <> a {fmtOdds(leg.odds)}</>}
-      {g && leg.grade !== "no" && <> · {g.text}</>}
-      {leg.blocked && <div>Regla: {leg.blocked}</div>}
+    <div className="mt-2 text-[10px] text-muted">
+      {pick.projTotal !== undefined && <>Total esperado {pick.projTotal.toFixed(1)} · </>}
+      {pick.provider ? `momios ${pick.provider}` : "sin momios todavía"}
     </div>
   );
 }
 
-/** Cuando nada es 🟢 ni 🟡: "sin pick", y la opción más probable solo como dato. */
-function NoPickLine({ leg }: { leg: PickLeg }) {
-  // ¿Hubiera sido 🟢/🟡 si no fuera por una regla?
-  const ruled = Boolean(leg.blocked && leg.grade && leg.grade !== "no");
-  return (
-    <div className="text-xs text-muted" title={GRADE.no.tip}>
-      {ruled ? "🚫 Sin pick · sería" : "🔴 Sin pick · lo más probable:"} {leg.label} {leg.prob}%
-      {leg.odds !== undefined && <> a {fmtOdds(leg.odds)}</>}
-      {ruled && <div>Regla: {leg.blocked}</div>}
-    </div>
-  );
-}
-
-/** Lo que dicen las casas, y si el modelo ve una apuesta con valor. */
-function MarketLine({ m }: { m: UpcomingMatch }) {
+/** 💰 valor y 🔭 radar del mercado, como etiquetas cortas (el detalle va al pasar el mouse). */
+function MarketChips({ m }: { m: UpcomingMatch }) {
   const mk = m.market!;
-  const fmt = (p: { hp: number; dp: number; ap: number }) =>
-    m.dp > 0 ? `${p.hp} · ${p.dp} · ${p.ap}` : `${p.hp} · ${p.ap}`;
   return (
     <>
-      {/* Las 3 opiniones: nuestro modelo, el mercado y la mezcla 50/50 que usan las columnas */}
-      <div
-        className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted tabular-nums"
-        title={`Final = mezcla de nuestro modelo y ${mk.source} (sin su margen): 50/50 o lo que haya ajustado el parche diario para esta liga. Las columnas, la confianza y el pick usan la final.`}
-      >
-        <span>Modelo {fmt(m.model)}</span>
-        <span>· {mk.source} {fmt(mk)}</span>
-        <span className="font-semibold text-text">→ Final {fmt(m)}</span>
-      </div>
       {mk.value && (
-        <div
-          className="mt-1 rounded bg-brand/15 px-1.5 py-0.5 text-xs font-semibold text-brand"
+        <Chip
+          tone="brand"
           title="El modelo le da más probabilidad que la cuota: a la larga, apostar así gana dinero. Compara con la cuota de tu casa antes de apostar."
         >
           💰 Valor: {mk.value.rec} a {mk.value.price.toFixed(2)} ({mk.value.book}) · EV +{Math.round(mk.value.ev * 100)}%
-        </div>
+        </Chip>
       )}
       {mk.radar && (
-        <div
-          className="mt-1 rounded bg-card2 px-1.5 py-0.5 text-xs text-muted"
+        <Chip
+          tone="muted"
           title="El modelo y el mercado no coinciden por 8 puntos o más. Casi siempre el mercado sabe algo que el modelo no (bajas, alineación). Revisa las pistas antes de apostar."
         >
           <span className="font-semibold">
@@ -233,39 +331,53 @@ function MarketLine({ m }: { m: UpcomingMatch }) {
             {Math.round(mk.radar.gap)} pts)
           </span>
           {mk.radar.clues.map((c, i) => (
-            <div key={i}>· {c}</div>
+            <div key={i} className="font-normal">
+              · {c}
+            </div>
           ))}
-        </div>
+        </Chip>
       )}
     </>
   );
 }
 
-function ProbCell({ value, best }: { value: number; best: boolean }) {
+const TONE = {
+  brand: "bg-brand/15 text-brand",
+  warn: "bg-warn/15 text-warn",
+  danger: "bg-danger/15 text-danger",
+  muted: "bg-white/[0.06] text-muted",
+};
+
+function Chip({ tone, title, children }: { tone: keyof typeof TONE; title?: string; children: ReactNode }) {
   return (
-    <td className="px-3 py-2">
-      <div className={`text-center tabular-nums ${best ? "font-bold text-text" : "text-muted"}`}>{value}%</div>
-      <div className="mx-auto mt-1 h-1 w-16 overflow-hidden rounded-full bg-card2">
-        <div className={`h-full ${best ? "bg-brand" : "bg-muted/50"}`} style={{ width: `${value}%` }} />
-      </div>
-    </td>
+    <div className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${TONE[tone]}`} title={title}>
+      {children}
+    </div>
   );
 }
 
-/** Leyenda de colores de confianza */
+/** Leyenda de colores de confianza y etiquetas de pick */
 export function ConfidenceLegend() {
   return (
-    <div className="flex flex-wrap gap-3 text-xs text-muted">
-      {(Object.keys(CONF) as Confidence[]).map((k) => (
-        <span key={k} className="flex items-center gap-1.5">
-          <span className={`h-2.5 w-2.5 rounded-full ${CONF[k].dot}`} />
-          {CONF[k].label}
-          <span className="opacity-70">{k === "alta" ? "≥ 65 %" : k === "media" ? "50–64 %" : "< 50 %"}</span>
-        </span>
-      ))}
-      <span className="opacity-90">
-        · Pick: 🟢 Derecha (≥ -170 y ≥ 66 %) · 🟢 Pierna de parlay (≥ -250 y ≥ 74 %) · 🟡 Seguro pero caro · 🔴 No recomendado
-      </span>
+    <div className="glass space-y-1 rounded-xl border border-line px-3 py-2 text-xs text-muted">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-semibold text-text">Confianza</span>
+        {(Object.keys(CONF) as Confidence[]).map((k) => (
+          <span key={k} className="flex items-center gap-1.5">
+            <span className={`h-2.5 w-2.5 rounded-full ${CONF[k].dot}`} />
+            {CONF[k].label}
+            <span className="opacity-70">{k === "alta" ? "≥ 65 %" : k === "media" ? "50–64 %" : "< 50 %"}</span>
+          </span>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-semibold text-text">Pick</span>
+        <span>🟢 Derecha (≥ -170 y ≥ 66 %)</span>
+        <span>🟢 Parlay (≥ -250 y ≥ 74 %)</span>
+        <span>🟡 Caro</span>
+        <span>🔴 Sin pick</span>
+        <span>⭐ Mejor del partido</span>
+      </div>
     </div>
   );
 }
@@ -277,7 +389,7 @@ function GroupTitle({ league, count, link }: { league: League; count: number; li
     </>
   );
   return (
-    <h2 className="mb-2 flex items-center gap-2 text-base font-bold text-brand">
+    <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-brand">
       {link ? (
         <Link href={`/liga/${league.id}`} className="hover:underline">
           {title}
@@ -285,19 +397,19 @@ function GroupTitle({ league, count, link }: { league: League; count: number; li
       ) : (
         title
       )}
-      <span className="text-xs font-normal text-muted">
-        {count} {count === 1 ? "pick" : "picks"}
+      <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-muted">
+        {count} {count === 1 ? "partido" : "partidos"}
       </span>
     </h2>
   );
 }
 
 export function Th({ children, className = "text-center" }: { children: string; className?: string }) {
-  return <th className={`px-3 py-2 font-semibold ${className}`}>{children}</th>;
+  return <th className={`px-3 py-2.5 font-semibold ${className}`}>{children}</th>;
 }
 
 export function Empty({ children }: { children: string }) {
-  return <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted">{children}</p>;
+  return <p className="glass rounded-2xl border border-dashed border-line p-4 text-sm text-muted">{children}</p>;
 }
 
 export function Teams(p: { home: string; away: string; homeLogo?: string; awayLogo?: string }) {

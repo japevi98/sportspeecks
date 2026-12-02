@@ -14,7 +14,7 @@ export function AppShell({ userMenu, children }: { userMenu: ReactNode; children
 
   return (
     <div className="flex h-dvh flex-col">
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-card px-3 py-2.5 md:px-4">
+      <header className="flex shrink-0 items-center justify-between gap-2 glass relative z-40 border-b border-line px-3 py-2.5 md:px-4">
         <div className="flex items-center gap-2">
           {/* Botón ☰: solo se ve en celular */}
           <button
@@ -41,7 +41,7 @@ export function AppShell({ userMenu, children }: { userMenu: ReactNode; children
         {/* Fondo oscuro detrás del menú en celular; al tocarlo se cierra */}
         {mobileOpen && (
           <div
-            className="absolute inset-0 z-20 bg-black/60 md:hidden"
+            className="absolute inset-0 z-20 bg-black/50 backdrop-blur-sm md:hidden"
             onClick={() => setMobileOpen(false)}
             aria-hidden
           />
@@ -49,7 +49,7 @@ export function AppShell({ userMenu, children }: { userMenu: ReactNode; children
 
         <aside
           className={[
-            "z-30 flex shrink-0 flex-col border-r border-line bg-card transition-all duration-200",
+            "glass z-30 flex shrink-0 flex-col border-r border-line transition-all duration-200",
             // Celular: panel que se desliza encima del contenido
             "absolute inset-y-0 left-0 w-64",
             mobileOpen ? "translate-x-0" : "-translate-x-full",
