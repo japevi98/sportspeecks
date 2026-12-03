@@ -25,7 +25,7 @@ export async function generateMetadata({ params }: PageProps<"/liga/[id]">): Pro
 // navegar y rellenar la tabla en cuanto la tiene.
 export default function LeaguePage({ params }: PageProps<"/liga/[id]">) {
   return (
-    <div className="mx-auto max-w-6xl p-4 md:p-6">
+    <div className="mx-auto max-w-[1800px] p-4 md:p-6">
       <Suspense fallback={<LoadingTable />}>
         <LeagueContent params={params} />
       </Suspense>

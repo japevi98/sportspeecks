@@ -114,10 +114,10 @@ export function SpaBox({
           const o = odds[s];
           const ev = o !== null ? expectedValue(probs[s], o) : null;
           return (
-            <div key={s} className="flex items-center gap-1.5">
+            <div key={s} className="flex items-center gap-1">
               <span className="w-3 text-[10px] font-bold text-muted">{s === "home" ? "L" : "V"}</span>
-              <span className="w-8 text-right font-semibold tabular-nums">{probs[s]}%</span>
-              <span className="w-12 text-muted tabular-nums" title="Momio justo: con este momio no ganas ni pierdes a la larga">
+              <span className="w-7 text-right font-semibold tabular-nums">{probs[s]}%</span>
+              <span className="w-10 text-muted tabular-nums" title="Momio justo: con este momio no ganas ni pierdes a la larga">
                 {fmt(fairAmerican(probs[s]))}
               </span>
               <input
@@ -129,7 +129,7 @@ export function SpaBox({
                 onChange={(e) => setText((t) => ({ ...t, [s]: e.target.value }))}
                 onBlur={() => save(s)}
                 onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-                className="w-[4.5rem] rounded-md border border-line bg-white/[0.04] px-1.5 py-0.5 tabular-nums outline-none focus:border-warn disabled:opacity-50"
+                className="w-14 rounded-md border border-line bg-white/[0.04] px-1.5 py-0.5 tabular-nums outline-none focus:border-warn disabled:opacity-50"
               />
               {ev !== null && (
                 <span className={`tabular-nums ${ev >= CONTRARY_MIN_EV ? "text-brand" : ev >= 0 ? "text-warn" : "text-danger"}`}>

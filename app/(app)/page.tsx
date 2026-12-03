@@ -8,7 +8,7 @@ import { LoadingTable, Private } from "./_components/private";
 // del parche diario del modelo y los partidos de hoy.
 export default function Home() {
   return (
-    <div className="mx-auto max-w-6xl p-4 md:p-6">
+    <div className="mx-auto max-w-[1800px] p-4 md:p-6">
       <PageHeader title="Inicio" subtitle={SOURCE_NOTE}>
         <ConfidenceLegend />
       </PageHeader>

@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "Próximos 3 días · Sports Peecks" 
 // frena a las demás.
 export default function Proximos() {
   return (
-    <div className="mx-auto max-w-6xl p-4 md:p-6">
+    <div className="mx-auto max-w-[1800px] p-4 md:p-6">
       <PageHeader title="Próximos 3 días" subtitle={SOURCE_NOTE}>
         <ConfidenceLegend />
       </PageHeader>

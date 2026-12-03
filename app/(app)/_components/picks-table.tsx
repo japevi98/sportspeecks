@@ -56,15 +56,16 @@ export async function PicksGroup({
         <>
           {/* Computadora: tabla */}
           <div className="glass hidden overflow-x-auto rounded-2xl border border-line md:block">
-            <table className={`w-full ${spa ? "min-w-[1350px]" : "min-w-[1150px]"} border-collapse text-sm`}>
+            {/* Compacta para que quepa sin deslizar de lado; la barrita solo sale en pantallas chicas */}
+            <table className="w-full min-w-[960px] border-collapse text-sm">
               <thead>
                 <tr className="border-b border-line text-[11px] tracking-wide text-muted uppercase">
                   <Th className="text-left">Partido</Th>
                   <Th>Probabilidad</Th>
                   <Th>Ganador</Th>
                   <Th className="text-left">Pick ML</Th>
-                  <Th className="text-left">Pick hándicap</Th>
-                  <Th className="text-left">Pick over/under</Th>
+                  <Th className="text-left">Hándicap</Th>
+                  <Th className="text-left">Over/Under</Th>
                   {spa && <Th className="text-left text-warn">SPA recomendado</Th>}
                   <Th className="bg-pick/10 text-left text-pick">Pick recomendado</Th>
                 </tr>
@@ -95,31 +96,31 @@ function PickRow({ m, leagueId, spa }: { m: UpcomingMatch; leagueId: string; spa
   const legs = pickLegs(m.pick);
   return (
     <tr className="border-t border-line/70 align-top transition-colors first:border-t-0 hover:bg-white/[0.03]">
-      <td className="min-w-[230px] px-3 py-3">
+      <td className="min-w-[170px] px-2 py-3">
         <MatchInfo m={m} leagueId={leagueId} />
       </td>
-      <td className="w-44 px-3 py-3">
+      <td className="w-32 px-2 py-3">
         <ProbBar m={m} />
       </td>
-      <td className="w-36 px-3 py-3 text-center">
+      <td className="w-28 px-2 py-3 text-center">
         <Winner m={m} />
       </td>
-      <td className="min-w-[150px] px-3 py-3">
+      <td className="min-w-[105px] px-2 py-3">
         <PickBox leg={legs.ml} observe={m.observe} />
       </td>
-      <td className="min-w-[150px] px-3 py-3">
+      <td className="min-w-[105px] px-2 py-3">
         <PickBox leg={legs.spread} observe={m.observe} />
       </td>
-      <td className="min-w-[160px] px-3 py-3">
+      <td className="min-w-[115px] px-2 py-3">
         <PickBox leg={legs.total} observe={m.observe} />
         <PickFooter pick={m.pick} />
       </td>
       {spa && (
-        <td className="min-w-[210px] px-3 py-3">
+        <td className="min-w-[165px] px-2 py-3">
           <SpaCell m={m} leagueId={leagueId} spa={spa} />
         </td>
       )}
-      <td className="min-w-[160px] bg-pick/[0.06] px-3 py-3">
+      <td className="min-w-[115px] bg-pick/[0.06] px-2 py-3">
         <PickBox leg={legs.main} observe={m.observe} />
       </td>
     </tr>
@@ -468,7 +469,7 @@ function GroupTitle({ league, count, link }: { league: League; count: number; li
 }
 
 export function Th({ children, className = "text-center" }: { children: string; className?: string }) {
-  return <th className={`px-3 py-2.5 font-semibold ${className}`}>{children}</th>;
+  return <th className={`px-2 py-2.5 font-semibold ${className}`}>{children}</th>;
 }
 
 export function Empty({ children }: { children: string }) {
