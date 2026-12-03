@@ -20,6 +20,9 @@ import { ALL_LEAGUES, getLeague, SPORTS, TIME_ZONE } from "./leagues";
 // y nunca mueve más de 6 puntos ni sale del 30–70 % de mezcla.
 //
 // También revisa si la NHL ya está lista para el parlay y lo avisa en una nota.
+// Y lo mismo con las ligas en modo observación (Conference League): cuando ya
+// tienen 30+ partidos calificados y su SPA está calibrado a ±5 puntos, avisa
+// para que tú las actives con un botón en Inicio.
 
 export type LeaguePatch = {
   /** Peso del modelo en el 1X2 (0.3–0.7). El resto es Pinnacle. */
@@ -40,6 +43,10 @@ export type ModelPatch = {
   nhlReady: boolean;
   /** ¿Arturo la activó en el parlay? (botón en Inicio) */
   nhlEnabled: boolean;
+  /** Ligas en modo observación que ya cumplen para recomendar (por id) */
+  observeReady?: Record<string, boolean>;
+  /** Ligas en modo observación que Arturo ya activó (botón en Inicio): ya recomiendan */
+  observeOn?: Record<string, boolean>;
   notes: string[];
 };
 
@@ -51,6 +58,9 @@ const MIN_X12 = 30;
 const MIN_LEGS = 20;
 const MAX_SHIFT = 6;
 const HISTORY = 14;
+/** Para salir del modo observación: partidos con SPA calificado y diferencia máxima (puntos). */
+const OBSERVE_MIN = 30;
+const OBSERVE_MAX_GAP = 5;
 
 const dayOf = (t: number) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
@@ -95,6 +105,14 @@ async function save(patch: ModelPatch, history: ModelPatch[]) {
             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
 }
 
+/** El botón de Inicio: sacar (o regresar) una liga del modo observación. */
+export async function setObserveOn(leagueId: string, on: boolean) {
+  const [cur, history] = await Promise.all([getModelPatch(), getPatchHistory()]);
+  const patch = { ...cur, observeOn: { ...cur.observeOn, [leagueId]: on } };
+  if (history[0] && history[0].date === cur.date) history[0] = patch;
+  await save(patch, history);
+}
+
 /** El botón de Inicio: activar o quitar la NHL del parlay. */
 export async function setNhlEnabled(on: boolean) {
   const [cur, history] = await Promise.all([getModelPatch(), getPatchHistory()]);
@@ -119,7 +137,7 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
 
   await ensureSchema();
   const sql = getSql();
-  const [x12Rows, legRows, nhlRows, yRows] = await Promise.all([
+  const [x12Rows, legRows, nhlRows, yRows, obsRows] = await Promise.all([
     // 1X2 con modelo solo y mercado guardados
     sql`SELECT league_id, model_hp, model_dp, model_ap, mkt_hp, mkt_dp, mkt_ap, result
         FROM predictions
@@ -155,6 +173,11 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
           count(*) FILTER (WHERE coalesce(spread_result, CASE WHEN side_market = 'spread' THEN side_result END) IN ('win','lose'))::int AS sp_n,
           count(*) FILTER (WHERE coalesce(spread_result, CASE WHEN side_market = 'spread' THEN side_result END) = 'win')::int AS sp_wins
         FROM predictions WHERE settled_at > now() - interval '24 hours' GROUP BY league_id`,
+    // Ligas en observación: partidos calificados y calibración del SPA (los dos lados juntos)
+    sql`SELECT league_id, count(*)::int AS n,
+          avg((home_prob + away_prob) / 2.0)::float AS pred,
+          avg(((CASE WHEN home_led THEN 100 ELSE 0 END) + (CASE WHEN away_led THEN 100 ELSE 0 END)) / 2.0)::float AS real
+        FROM spa WHERE settled_at IS NOT NULL AND home_prob IS NOT NULL GROUP BY league_id`,
   ]);
 
   const leagues: Record<string, LeaguePatch> = {};
@@ -175,7 +198,7 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
     };
     leagues[league.id] = lp;
 
-    const name = `${league.flag} ${league.name}`;
+    const name = league.name;
     if (Math.abs(lp.weight - old.weight) >= 0.025) {
       const who = lp.weight < old.weight ? "Pinnacle se equivocó menos" : "nuestro modelo se equivocó menos";
       notes.push(
@@ -205,6 +228,21 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
     );
   else if (!nhlReady && prev.nhlReady) notes.push("🏒 NHL bajó de nivel: ya no cumple para el parlay.");
 
+  // Ligas en observación: 30+ partidos con SPA calificado y calibración a ±5 puntos
+  const observeReady: Record<string, boolean> = {};
+  for (const league of ALL_LEAGUES.filter((l) => l.observe)) {
+    const r = (obsRows as Row[]).find((x) => x.league_id === league.id);
+    const n = num(r?.n ?? 0), gap = num(r?.real ?? 0) - num(r?.pred ?? 0);
+    const ready = n >= OBSERVE_MIN && Math.abs(gap) <= OBSERVE_MAX_GAP;
+    observeReady[league.id] = ready;
+    const was = prev.observeReady?.[league.id] ?? false;
+    if (ready && !was && !prev.observeOn?.[league.id])
+      notes.push(
+        `👀 ${league.name} lista: ${n} partidos calificados y el SPA quedó a ${Math.abs(gap).toFixed(1)} puntos de la realidad. Puedes activar sus recomendaciones con el botón de abajo.`,
+      );
+    else if (!ready && was && !prev.observeOn?.[league.id]) notes.push(`👀 ${league.name} bajó de nivel: sigue en observación.`);
+  }
+
   // Nota de lo calificado en las últimas 24 h, por deporte
   const y = yRows as Row[];
   for (const sport of SPORTS) {
@@ -228,6 +266,8 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
     leagues,
     nhlReady,
     nhlEnabled: nhlReady ? prev.nhlEnabled : false,
+    observeReady,
+    observeOn: prev.observeOn ?? {},
     notes,
   };
   const history = [patch, ...(await getPatchHistory()).filter((h) => h.date !== today)].slice(0, HISTORY);
@@ -271,5 +311,5 @@ function shiftFor(rows: Row[]) {
 
 export function leagueLabel(id: string) {
   const l = getLeague(id);
-  return l ? `${l.flag} ${l.name}` : id;
+  return l ? l.name : id;
 }

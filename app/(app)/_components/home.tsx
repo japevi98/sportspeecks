@@ -7,10 +7,11 @@ import { getLeagueData, type UpcomingMatch } from "@/lib/picks";
 import type { PickLeg } from "@/lib/bet-pick";
 import { getModelPulse, recordLeague } from "@/lib/tracker";
 import { hasDb } from "@/lib/db";
-import { toggleNhl } from "../actions";
+import { toggleNhl, toggleObserve } from "../actions";
 import { ParlayBox } from "./daily-parlay";
 import { LiveCard } from "./live-results";
 import { Empty, PicksGroup } from "./picks-table";
+import { LeagueLogo } from "./league-logo";
 
 // Inicio: la mejor derecha del día, el parlay del día, lo que está en vivo, las
 // notas del parche diario del modelo y los partidos de hoy.
@@ -19,7 +20,7 @@ const fmtOdds = (o: number) => (o > 0 ? `+${o}` : `${o}`);
 const timeFmt = new Intl.DateTimeFormat("es-MX", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit", hour12: false });
 const dateFmt = new Intl.DateTimeFormat("es-MX", { timeZone: TIME_ZONE, weekday: "long", day: "numeric", month: "long" });
 
-type Item = { leagueId: string; flag: string; m: UpcomingMatch };
+type Item = { leagueId: string; m: UpcomingMatch };
 
 export async function HomeContent() {
   await connection(); // "hoy" depende de la hora real de cada visita
@@ -78,8 +79,9 @@ export async function HomeContent() {
 // ── 1) La mejor derecha del día ─────────────────────────
 
 function BestStraight({ items }: { items: Item[] }) {
-  const legs = items.flatMap(({ leagueId, flag, m }) =>
-    (m.pick?.options ?? []).filter((l) => !l.blocked && l.odds !== undefined).map((leg) => ({ leagueId, flag, m, leg })),
+  // Las ligas en modo observación (👀) no entran
+  const legs = items.filter((x) => !x.m.observe).flatMap(({ leagueId, m }) =>
+    (m.pick?.options ?? []).filter((l) => !l.blocked && l.odds !== undefined).map((leg) => ({ leagueId, m, leg })),
   );
   const derechas = legs.filter((x) => x.leg.grade === "derecha").sort((a, b) => (b.leg.ev ?? 0) - (a.leg.ev ?? 0));
   const best = derechas[0];
@@ -120,7 +122,7 @@ function BestStraight({ items }: { items: Item[] }) {
   );
 }
 
-function LegCard({ x }: { x: { flag: string; m: UpcomingMatch; leg: PickLeg } }) {
+function LegCard({ x }: { x: { leagueId: string; m: UpcomingMatch; leg: PickLeg } }) {
   const { m, leg } = x;
   return (
     <div className="rounded-md border border-line bg-card2 p-2.5">
@@ -133,7 +135,7 @@ function LegCard({ x }: { x: { flag: string; m: UpcomingMatch; leg: PickLeg } })
         {leg.tag === "valor" && <span title="EV ≥ 5 % y cerca de lo que dice la casa">💰</span>}
       </div>
       <div className="mt-1 text-xs text-muted">
-        {x.flag} {m.home} vs {m.away} · {timeFmt.format(Date.parse(m.kickoff))}
+        <LeagueLogo league={x.leagueId} size={14} /> {m.home} vs {m.away} · {timeFmt.format(Date.parse(m.kickoff))}
         {leg.marketProb !== undefined && ` · casa ${leg.marketProb}%`}
         {leg.ev !== undefined && ` · EV ${leg.ev > 0 ? "+" : ""}${Math.round(leg.ev * 100)}%`}
         {leg.valeSi !== undefined && ` · vale si ${fmtOdds(leg.valeSi)} o mejor`}
@@ -146,7 +148,7 @@ function LegCard({ x }: { x: { flag: string; m: UpcomingMatch; leg: PickLeg } })
 // ── 2) El parlay del día (3–4 piernas) ──────────────────
 
 function HomeParlay({ items, patch }: { items: Item[]; patch: ModelPatch }) {
-  const pool = patch.nhlEnabled ? items : items.filter((x) => x.leagueId !== "nhl");
+  const pool = (patch.nhlEnabled ? items : items.filter((x) => x.leagueId !== "nhl")).filter((x) => !x.m.observe);
   const { optional } = buildDailyParlays(pool);
   return (
     <section className="rounded-lg border border-line border-l-4 border-l-brand bg-card p-3">
@@ -218,7 +220,7 @@ async function PatchNotes({ patch }: { patch: ModelPatch }) {
               const parts = [`${Math.round(p.weight * 100)}/${Math.round((1 - p.weight) * 100)}`];
               if (p.spread) parts.push(`hándicap ${p.spread > 0 ? "+" : ""}${p.spread}`);
               if (p.total) parts.push(`O/U ${p.total > 0 ? "+" : ""}${p.total}`);
-              return `${l.flag} ${l.name} ${parts.join(", ")}`;
+              return `${l.name} ${parts.join(", ")}`;
             })
             .join(" · ")}
         </div>
@@ -233,6 +235,20 @@ async function PatchNotes({ patch }: { patch: ModelPatch }) {
           </button>
         </form>
       )}
+
+      {ALL_LEAGUES.filter((l) => l.observe && (patch.observeReady?.[l.id] || patch.observeOn?.[l.id])).map((l) => {
+        const on = Boolean(patch.observeOn?.[l.id]);
+        return (
+          <form key={l.id} action={toggleObserve} className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-card2 p-2 text-sm">
+            <span>👀 {on ? `${l.name} ya recomienda.` : `${l.name} ya cumple para recomendar.`}</span>
+            <input type="hidden" name="league" value={l.id} />
+            <input type="hidden" name="on" value={on ? "0" : "1"} />
+            <button type="submit" className="rounded-full border border-brand px-3 py-0.5 font-semibold text-brand hover:bg-brand/15">
+              {on ? "Regresarla a observación" : "Activar recomendaciones"}
+            </button>
+          </form>
+        );
+      })}
 
       {pulse && <Pulse pulse={pulse} />}
     </section>

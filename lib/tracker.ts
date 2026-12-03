@@ -3,6 +3,7 @@ import { autoSettleBets } from "./bets";
 import { ensureSchema, getSql, hasDb } from "./db";
 import { ALL_LEAGUES, SPORTS } from "./leagues";
 import { confidenceOf, getLeagueData } from "./picks";
+import { recordSpa } from "./spa-tracker";
 
 // Tracker de aciertos del modelo.
 // 1) ANTES del partido guardamos la predicción (y la vamos actualizando
@@ -178,6 +179,11 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
       [leagueId, done.map((m) => m.id), done.map((m) => m.homeScore), done.map((m) => m.awayScore)],
     );
     settled = rows.length;
+  }
+
+  // ── 2b) SPA de Playdoit (solo fútbol, tabla aparte; si falla no detiene lo demás) ──
+  if (data.upcoming.some((m) => m.spa) || data.finished.some((m) => m.spaLed)) {
+    await recordSpa(leagueId, data).catch((err) => console.error(`[spa] ${leagueId}:`, err));
   }
 
   // ── 3) Tus apuestas de esos partidos se resuelven solas ──

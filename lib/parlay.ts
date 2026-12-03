@@ -16,7 +16,7 @@ import { PARLAY_LEG, paysAtLeast, type PickLeg } from "./bet-pick";
 import { TIME_ZONE, type League } from "./leagues";
 import type { UpcomingMatch } from "./picks";
 
-export type ParlayLeg = { leagueId: string; flag: string; match: string; kickoff: string; date: string; leg: PickLeg };
+export type ParlayLeg = { leagueId: string; match: string; kickoff: string; date: string; leg: PickLeg };
 export type Parlay = {
   legs: ParlayLeg[];
   /** Probabilidad de ganar TODO (0–100) */
@@ -43,12 +43,12 @@ function combine(legs: ParlayLeg[]): Parlay {
 }
 
 /** La mejor pierna de cada partido que cumpla `ok` (la más probable; si empatan, la que más paga). */
-function bestPerMatch(items: { leagueId: string; flag: string; m: UpcomingMatch }[], ok: (l: PickLeg) => boolean): ParlayLeg[] {
+function bestPerMatch(items: { leagueId: string; m: UpcomingMatch }[], ok: (l: PickLeg) => boolean): ParlayLeg[] {
   const out: ParlayLeg[] = [];
-  for (const { leagueId, flag, m } of items) {
+  for (const { leagueId, m } of items) {
     const legs = (m.pick?.options ?? []).filter((l) => !l.blocked && l.odds !== undefined && ok(l));
     const best = legs.sort((a, b) => b.prob - a.prob || toDecimal(b.odds!) - toDecimal(a.odds!))[0];
-    if (best) out.push({ leagueId, flag, match: `${m.home} vs ${m.away}`, kickoff: m.kickoff, date: m.date, leg: best });
+    if (best) out.push({ leagueId, match: `${m.home} vs ${m.away}`, kickoff: m.kickoff, date: m.date, leg: best });
   }
   return out.sort((a, b) => b.leg.prob - a.leg.prob || toDecimal(b.leg.odds!) - toDecimal(a.leg.odds!));
 }
@@ -63,11 +63,11 @@ export function todaysMatches(leagues: { league: League; upcoming: UpcomingMatch
   return leagues.flatMap(({ league, upcoming }) =>
     upcoming
       .filter((m) => Date.parse(m.kickoff) > now && dayOf(Date.parse(m.kickoff)) === today)
-      .map((m) => ({ leagueId: league.id, flag: league.flag, m })),
+      .map((m) => ({ leagueId: league.id, m })),
   );
 }
 
-export function buildDailyParlays(items: { leagueId: string; flag: string; m: UpcomingMatch }[]) {
+export function buildDailyParlays(items: { leagueId: string; m: UpcomingMatch }[]) {
   const safePool = bestPerMatch(items, isParlayLeg);
   const safe = safePool.length >= 2 ? combine(safePool.slice(0, 3)) : undefined;
 

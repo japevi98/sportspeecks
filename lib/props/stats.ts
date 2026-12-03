@@ -2,7 +2,7 @@
 // (cuando mueves la línea) y el servidor.
 
 /** Ligas que ya tienen página de props (las demás vienen después). */
-export const PROPS_LEAGUES = ["nfl", "nba", "nhl", "pl", "ll", "bl", "sa", "ucl", "mx", "mls"];
+export const PROPS_LEAGUES = ["nfl", "nba", "nhl", "pl", "ll", "bl", "sa", "l1", "ucl", "uel", "uecl", "mx", "mls"];
 
 /**
  * "count" = cosas que se cuentan (TDs, rebotes, asistencias).

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { hasDb } from "@/lib/db";
-import { getLeague, SPORTS, TIME_ZONE } from "@/lib/leagues";
+import { ALL_LEAGUES, SPORTS, TIME_ZONE } from "@/lib/leagues";
+import { getSpaStats, type SpaStats } from "@/lib/spa-tracker";
+import { getSpaModel, spaReady, type SpaModel } from "@/lib/spa";
 import {
   getTrackerStats,
   type CalibrationRow,
@@ -14,6 +16,7 @@ import { PageHeader } from "../_components/page-header";
 import { Empty } from "../_components/picks-table";
 import { LegResultCell, ResultBadge } from "../_components/leg-result";
 import { LoadingTable, Private } from "../_components/private";
+import { LeagueName } from "../_components/league-logo";
 
 export const metadata: Metadata = { title: "Aciertos del modelo · Sports Peecks" };
 
@@ -73,11 +76,16 @@ async function Content({ searchParams }: { searchParams: PageProps<"/aciertos">[
       </nav>
 
       {tab === "actual" ? (
-        <CurrentTab
-          seasons={current}
-          recent={stats.recent}
-          calibration={stats.calibration.filter((c) => latest.get(c.leagueId) === c.season)}
-        />
+        <>
+          <CurrentTab
+            seasons={current}
+            recent={stats.recent}
+            calibration={stats.calibration.filter((c) => latest.get(c.leagueId) === c.season)}
+          />
+          <Suspense fallback={<LoadingTable />}>
+            <SpaSection />
+          </Suspense>
+        </>
       ) : (
         <ArchiveTab seasons={archived} />
       )}
@@ -153,9 +161,10 @@ function CurrentTab({
 
       <h2 className="mt-8 mb-1 text-base font-bold text-brand">Últimas predicciones calificadas</h2>
       <p className="mb-3 text-xs text-muted">
-        Por deporte. <b>1X2</b> = quién gana según el modelo. <b>Pick</b> = la apuesta recomendada (ML o hándicap).{" "}
+        Por deporte. <b>1X2</b> = quién gana según el modelo (el moneyline).{" "}
         <b>Over/Under</b> = el total que el modelo veía más probable. <b>Hándicap</b> = el lado del hándicap que el modelo
-        veía más probable (solo dato, aunque no fuera pick). 🔴 = no era pick, solo lo más probable. El pick y el
+        veía más probable (solo dato, aunque no fuera pick).{" "}
+        <b className="text-pick">Pick recomendado</b> = la mejor apuesta de resultado del partido (ML o hándicap). 🔴 = no era pick, solo lo más probable. El pick y el
         over/under se califican desde el 1 dic 2026 y el hándicap desde el 2 dic (antes no se guardaban).
       </p>
       {recent.length === 0 ? (
@@ -188,9 +197,9 @@ function RecentTable({ rows }: { rows: RecentPrediction[] }) {
             <th className="px-3 py-2 text-left font-semibold">Fecha</th>
             <th className="px-3 py-2 font-semibold">Resultado</th>
             <th className="px-3 py-2 text-left font-semibold">1X2</th>
-            <th className="px-3 py-2 text-left font-semibold">Pick</th>
             <th className="px-3 py-2 text-left font-semibold">Over/Under</th>
             <th className="px-3 py-2 text-left font-semibold">Hándicap</th>
+            <th className="bg-pick/10 px-3 py-2 text-left font-semibold text-pick">Pick recomendado</th>
           </tr>
         </thead>
         <tbody>
@@ -212,13 +221,13 @@ function RecentTable({ rows }: { rows: RecentPrediction[] }) {
                 <div className="mt-0.5 text-[11px] text-muted">confianza {r.confidence}</div>
               </td>
               <td className="px-3 py-2">
-                <LegResultCell leg={r.side} />
-              </td>
-              <td className="px-3 py-2">
                 <LegResultCell leg={r.total} />
               </td>
               <td className="px-3 py-2">
                 <LegResultCell leg={r.spread} />
+              </td>
+              <td className="bg-pick/[0.06] px-3 py-2">
+                <LegResultCell leg={r.side} />
               </td>
             </tr>
           ))}
@@ -252,7 +261,7 @@ function ArchiveTab({ seasons }: { seasons: SeasonStats[] }) {
 
 // ── Tabla de estadísticas (sirve para deportes y ligas) ──
 
-type Row = Omit<SeasonStats, "leagueId" | "from" | "to"> & { key: string; name: string };
+type Row = Omit<SeasonStats, "leagueId" | "from" | "to"> & { key: string; name: ReactNode };
 
 function StatsTable({ rows, showSeason = false }: { rows: Row[]; showSeason?: boolean }) {
   return (
@@ -383,6 +392,156 @@ function CalibrationTable({ rows }: { rows: CalibrationRow[] }) {
   );
 }
 
+// ── SPA de Playdoit ───────────────────────────────────
+
+async function SpaSection() {
+  const [stats, model] = await Promise.all([
+    getSpaStats().catch((err): SpaStats => {
+      console.error("[aciertos spa]", err);
+      return { leagues: [], bins: [] };
+    }),
+    getSpaModel().catch((err): SpaModel | null => {
+      console.error("[aciertos spa modelo]", err);
+      return null;
+    }),
+  ]);
+  const totalRec = stats.leagues.reduce((a, l) => ({ n: a.n + l.rec.n, w: a.w + l.rec.wins }), { n: 0, w: 0 });
+  const odds = stats.leagues.reduce((a, l) => ({ n: a.n + l.withOdds.n, p: a.p + l.withOdds.profit }), { n: 0, p: 0 });
+  return (
+    <section className="mt-10">
+      <h2 className="mb-1 text-base font-bold text-warn">⚡ SPA (Súper Pago Anticipado)</h2>
+      <p className="mb-3 text-xs text-muted">
+        Se cobra si el equipo se pone 1 gol arriba en cualquier momento, aunque luego se lo empaten. Aquí comparamos el %
+        que dio la app antes del partido contra lo que pasó: &quot;dije 55 %, ¿se cobró el 55 %?&quot;. Desde el 3 dic 2026.
+      </p>
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3">
+        <Stat label="SPA recomendado" value={pct(totalRec.w, totalRec.n)} detail={`${totalRec.w} de ${totalRec.n} se cobraron`} />
+        <Stat
+          label="Con momio de Playdoit"
+          value={odds.n ? fmtUnits(odds.p) : "—"}
+          detail={odds.n ? `${odds.n} apuestas de 1 unidad` : "Escribe el momio en la tabla de picks"}
+        />
+      </div>
+
+      {stats.leagues.length > 0 ? (
+        <div className="mb-4 overflow-x-auto rounded-lg border border-line border-l-4 border-l-warn/70">
+          <table className="w-full min-w-[640px] border-collapse text-sm">
+            <thead>
+              <tr className="bg-card2 text-xs text-muted">
+                <th className="px-3 py-2 text-left font-semibold">Liga</th>
+                <th className="px-3 py-2 font-semibold">Partidos</th>
+                <th className="px-3 py-2 font-semibold">% que dimos</th>
+                <th className="px-3 py-2 font-semibold">% que se cobró</th>
+                <th className="px-3 py-2 font-semibold">Recomendado cobrado</th>
+                <th className="px-3 py-2 font-semibold">Ganancia (momio Playdoit)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stats.leagues.map((l) => (
+                <tr key={l.leagueId} className="border-t border-line bg-card">
+                  <td className="px-3 py-2 font-semibold">{leagueName(l.leagueId)}</td>
+                  <td className="px-3 py-2 text-center text-muted tabular-nums">{l.n}</td>
+                  <td className="px-3 py-2 text-center tabular-nums">{Math.round(l.pred)}%</td>
+                  <td className="px-3 py-2 text-center font-bold tabular-nums">{Math.round(l.real)}%</td>
+                  <td className="px-3 py-2 text-center tabular-nums">
+                    {pct(l.rec.wins, l.rec.n)} <span className="text-xs text-muted">(dimos {Math.round(l.rec.pred)}%)</span>
+                  </td>
+                  <td className="px-3 py-2 text-center tabular-nums">{l.withOdds.n ? `${fmtUnits(l.withOdds.profit)} (${l.withOdds.n})` : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Empty>Aún no termina ningún partido con SPA guardado. Se empieza a llenar con los partidos de hoy en adelante.</Empty>
+      )}
+
+      {stats.bins.length > 0 && (
+        <>
+          <h3 className="mt-4 mb-2 text-sm font-bold">Calibración del SPA (todas las ligas)</h3>
+          <SpaBins bins={stats.bins} />
+        </>
+      )}
+
+      {model && (
+        <>
+          <h3 className="mt-6 mb-1 text-sm font-bold">Prueba con temporadas pasadas</h3>
+          <p className="mb-2 text-xs text-muted">
+            Con los minutos de los goles de ESPN de los últimos 2 años, ya con la corrección que aprendió el modelo. Si
+            &quot;% que dimos&quot; y &quot;% que se cobró&quot; están cerca, el SPA está bien calibrado desde el día uno.
+          </p>
+          <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-warn/70">
+            <table className="w-full min-w-[720px] border-collapse text-sm">
+              <thead>
+                <tr className="bg-card2 text-xs text-muted">
+                  <th className="px-3 py-2 text-left font-semibold">Liga</th>
+                  <th className="px-3 py-2 font-semibold">Partidos</th>
+                  <th className="px-3 py-2 font-semibold">% que dimos</th>
+                  <th className="px-3 py-2 font-semibold">% que se cobró</th>
+                  <th className="px-3 py-2 font-semibold">Corrección aplicada</th>
+                  <th className="px-3 py-2 font-semibold">¿Recomienda SPA?</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ALL_LEAGUES.filter((l) => model.backtest[l.espn]).map((l) => {
+                  const b = model.backtest[l.espn];
+                  const sh = model.profiles[l.espn].shift;
+                  const f = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
+                  return (
+                    <tr key={l.id} className="border-t border-line bg-card">
+                      <td className="px-3 py-2 font-semibold">{leagueName(l.id)}</td>
+                      <td className="px-3 py-2 text-center text-muted tabular-nums">{b.n}</td>
+                      <td className="px-3 py-2 text-center tabular-nums">{Math.round(b.pred)}%</td>
+                      <td className="px-3 py-2 text-center font-bold tabular-nums">{Math.round(b.real)}%</td>
+                      <td className="px-3 py-2 text-center text-muted tabular-nums">
+                        local {f(sh.home)} · visita {f(sh.away)} pts
+                      </td>
+                      <td className="px-3 py-2 text-center text-xs">
+                        {l.observe
+                          ? "👀 En observación"
+                          : !l.spaCalibrate || spaReady(model, l.espn)
+                            ? "✅ Sí"
+                            : "👀 En calibración (100+ partidos y ±3 pts)"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function SpaBins({ bins }: { bins: SpaStats["bins"] }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-warn/70">
+      <table className="w-full min-w-[480px] border-collapse text-sm">
+        <thead>
+          <tr className="bg-card2 text-xs text-muted">
+            <th className="px-3 py-2 text-left font-semibold">Rango</th>
+            <th className="px-3 py-2 font-semibold">SPA</th>
+            <th className="px-3 py-2 font-semibold">% que dimos</th>
+            <th className="px-3 py-2 font-semibold">% que se cobró</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bins.map((b) => (
+            <tr key={b.from} className="border-t border-line bg-card">
+              <td className="px-3 py-2 font-semibold">{`${b.from}–${b.from + 9} %`}</td>
+              <td className="px-3 py-2 text-center text-muted tabular-nums">{b.n}</td>
+              <td className="px-3 py-2 text-center tabular-nums">{Math.round(b.pred)}%</td>
+              <td className="px-3 py-2 text-center font-bold tabular-nums">{Math.round(b.real)}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function SetupHelp() {
   return (
     <div className="rounded-lg border border-warn/50 bg-card p-4 text-sm">
@@ -434,8 +593,7 @@ function sortByLeague(rows: SeasonStats[]) {
 }
 
 function leagueName(id: string) {
-  const l = getLeague(id);
-  return l ? `${l.flag} ${l.name}` : id;
+  return <LeagueName league={id} />;
 }
 
 function addTally(ts: Tally[]): Tally {

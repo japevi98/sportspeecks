@@ -1,5 +1,6 @@
 import type { Parlay } from "@/lib/parlay";
 import { TIME_ZONE } from "@/lib/leagues";
+import { LeagueLogo } from "./league-logo";
 
 // 🎟️ Cajita del parlay del día (la usa Inicio). La lógica está en lib/parlay.ts.
 
@@ -23,8 +24,8 @@ export function ParlayBox({ title, subtitle, parlay, empty }: { title: string; s
                   <span className="font-semibold">{l.leg.label}</span>
                   <span className="text-muted tabular-nums">{fmtOdds(l.leg.odds!)}</span>
                 </div>
-                <div className="text-muted">
-                  {l.flag} {l.match} · {timeFmt.format(Date.parse(l.kickoff))}
+                <div className="flex items-center gap-1 text-muted">
+                  <LeagueLogo league={l.leagueId} size={14} /> {l.match} · {timeFmt.format(Date.parse(l.kickoff))}
                 </div>
               </li>
             ))}

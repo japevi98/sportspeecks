@@ -5,6 +5,7 @@ import { getLiveMatches } from "@/lib/live-scores";
 import { getSavedPredictions, recordLeague } from "@/lib/tracker";
 import { LiveGroup, ResultsGroup } from "./live-results";
 import { Empty, PicksGroup } from "./picks-table";
+import { LeagueName } from "./league-logo";
 
 // Descarga (o toma de la caché) los datos de una liga y dibuja sus tablas.
 export async function LeagueSection({
@@ -29,7 +30,7 @@ export async function LeagueSection({
     return (
       <section className="mb-8">
         <h2 className="mb-2 text-base font-bold text-brand">
-          {league.flag} {league.name}
+          <LeagueName league={league} size={20} />
         </h2>
         <Empty>{`⚠️ ${data.error} Intenta de nuevo en un minuto.`}</Empty>
       </section>
@@ -40,7 +41,29 @@ export async function LeagueSection({
   const matches = hideIfEmpty ? data.upcoming.filter((m) => m.soon) : data.upcoming;
   if (hideIfEmpty && matches.length === 0) return null;
 
-  if (!showResults) return <PicksGroup league={league} matches={matches} showLeagueLink />;
+  // Liga en modo observación y equipos sin ClubElo (para corregir sus nombres a mano en lib/clubelo.ts)
+  const notes = (
+    <>
+      {data.observe && (
+        <p className="mb-2 rounded-lg bg-white/[0.04] px-3 py-2 text-xs text-muted">
+          👀 <b className="text-text">En observación:</b> esta liga guarda y califica sus predicciones, pero todavía no
+          recomienda nada (ni Pick, ni SPA, ni derecha/parlay). Cuando junte 30 partidos y su SPA esté bien calibrado, te
+          aviso en Inicio para que la actives.
+        </p>
+      )}
+      {data.unmatched && (
+        <p className="mb-2 text-[11px] text-muted">Sin ClubElo (usan el modelo de tabla): {data.unmatched.join(", ")}</p>
+      )}
+    </>
+  );
+
+  if (!showResults)
+    return (
+      <>
+        {notes}
+        <PicksGroup league={league} matches={matches} showLeagueLink />
+      </>
+    );
 
   // Página de la liga: En vivo arriba, picks en medio y resultados recientes abajo,
   // los dos con lo que predijo el modelo antes del partido.
@@ -55,6 +78,7 @@ export async function LeagueSection({
   return (
     <>
       <LiveGroup league={league} matches={live} />
+      {notes}
       <PicksGroup league={league} matches={matches.filter((m) => !liveIds.has(m.id))} />
       <ResultsGroup matches={data.finished} saved={saved} />
     </>

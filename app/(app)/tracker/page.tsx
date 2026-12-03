@@ -8,6 +8,7 @@ import { getLeagueData } from "@/lib/picks";
 import { PageHeader } from "../_components/page-header";
 import { Empty } from "../_components/picks-table";
 import { LoadingTable, Private } from "../_components/private";
+import { LeagueLogo } from "../_components/league-logo";
 import { changeBetStatus, removeBet, saveBankroll } from "./actions";
 import { BetForm, type MatchOption } from "./bet-form";
 import { LegacyImport } from "./legacy-import";
@@ -135,7 +136,11 @@ function BetRow({ b }: { b: Bet }) {
       <td className="px-3 py-2">
         <div className="font-semibold">{b.match}</div>
         <div className="text-xs text-muted">
-          {league ? `${league.flag} ${league.name} · ` : ""}
+          {league && (
+            <>
+              <LeagueLogo league={league} size={12} /> {league.name} ·{" "}
+            </>
+          )}
           <b className="text-text">{b.selection}</b>
           {b.kickoff ? ` · ${fmtDate(b.kickoff)}` : ""}
           {b.source === "legacy" ? " · importada" : ""}
@@ -242,7 +247,7 @@ async function upcomingMatches(): Promise<MatchOption[]> {
     data.ok
       ? data.upcoming.map((m) => ({
           key: `${l.id}|${m.id}`,
-          league: `${l.flag} ${l.name}`,
+          league: l.name,
           label: `${m.home} vs ${m.away} · ${m.date}`,
           home: m.home,
           away: m.away,

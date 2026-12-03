@@ -1,4 +1,6 @@
 import "server-only";
+import { cacheLife } from "next/cache";
+import { ALL_LEAGUES } from "./leagues";
 
 // Lectura de los endpoints públicos de ESPN (gratis, sin API key).
 // ⚠️ No son oficiales: ESPN puede cambiarlos sin aviso. Por eso todo lo que
@@ -39,7 +41,15 @@ export type EspnEvent = {
   clock?: string;
   /** Pronóstico del clima (sobre todo NFL), p. ej. { text: "Rain", tempF: 38 } */
   weather?: { text: string; tempF?: number };
+  /**
+   * Solo fútbol: goles del tiempo regular en orden, con su minuto (1–90) y de qué lado.
+   * El reposición cuenta como el minuto 45 o 90. Un autogol cuenta para el equipo
+   * al que le suben el gol (así lo da ESPN). Lo usa el SPA (lib/spa.ts).
+   */
+  goals?: Goal[];
 };
+
+export type Goal = { min: number; side: "home" | "away" };
 
 /** Un momio americano (-155, +130) con su línea (-3.5, 214.5). */
 export type LineOdds = { line: number; odds: number };
@@ -59,6 +69,39 @@ async function getJson(url: string): Promise<unknown> {
   const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) throw new Error(`ESPN respondió ${res.status} en ${url}`);
   return res.json();
+}
+
+/**
+ * Logo oficial de una liga, del scoreboard de ESPN (`leagues[0].logos`).
+ * Usamos la versión para fondo oscuro si existe. Si lo encuentra se guarda
+ * semanas en caché; si ESPN falla, regresa "" y lo vuelve a intentar en minutos
+ * (nunca lanza error, para no romper la página ni el build).
+ */
+async function getLeagueLogo(espnPath: string): Promise<string> {
+  "use cache: remote";
+  try {
+    const data = obj(await getJson(`${BASE}/site/v2/sports/${espnPath}/scoreboard`));
+    const logos = arr(obj(arr(data.leagues)[0]).logos).map(obj);
+    const dark = logos.find((l) => arr(l.rel).includes("dark"));
+    const href = str((dark ?? logos[0])?.href);
+    if (href) cacheLife("weeks");
+    else cacheLife("minutes");
+    return href;
+  } catch (err) {
+    console.error(`[logos] ${espnPath}:`, err);
+    cacheLife("minutes");
+    return "";
+  }
+}
+
+/** Logos de todas las ligas: { pl: "https://…png", nhl: "…" }. Si una falla, esa se queda sin logo. */
+export async function getLeagueLogos(): Promise<Record<string, string>> {
+  const hrefs = await Promise.all(ALL_LEAGUES.map((l) => getLeagueLogo(l.espn)));
+  const out: Record<string, string> = {};
+  ALL_LEAGUES.forEach((l, i) => {
+    if (hrefs[i]) out[l.id] = hrefs[i];
+  });
+  return out;
 }
 
 // Ayudantes para leer JSON "desconocido" sin que truene si falta un campo.
@@ -111,9 +154,35 @@ export async function getScoreboard(espnPath: string, dates: string): Promise<Es
       weather: parseWeather(obj(e.weather)),
       period: Number(status.period) || undefined,
       clock: str(status.displayClock) || undefined,
+      goals: espnPath.startsWith("soccer/")
+        ? parseGoals(arr(comp.details).map(obj), str(obj(home.team).id), str(obj(away.team).id))
+        : undefined,
     });
   }
   return events;
+}
+
+/**
+ * Goles de `competitions[0].details` (ESPN también trae ahí las tarjetas: se filtran
+ * con scoringPlay). El minuto sale del texto ("16'", "45'+2'", "90'+7'") porque el
+ * valor en segundos se topa en la reposición. Goles de tiempo extra (91'–120') y
+ * tandas de penales no cuentan: el SPA es del tiempo regular.
+ */
+function parseGoals(details: Obj[], homeId: string, awayId: string): Goal[] | undefined {
+  if (!details.length) return undefined;
+  const goals: Goal[] = [];
+  for (const d of details) {
+    if (d.scoringPlay !== true) continue;
+    if (/shootout/i.test(str(obj(d.type).text))) continue;
+    const m = /^(\d+)'/.exec(str(obj(d.clock).displayValue).trim());
+    if (!m) continue;
+    const min = Number(m[1]);
+    if (!(min >= 1 && min <= 90)) continue;
+    const team = str(obj(d.team).id);
+    const side = team === homeId ? "home" : team === awayId ? "away" : null;
+    if (side) goals.push({ min, side });
+  }
+  return goals;
 }
 
 function parseWeather(w: Obj): EspnEvent["weather"] {

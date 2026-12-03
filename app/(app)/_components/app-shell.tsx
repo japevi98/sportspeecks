@@ -8,7 +8,7 @@ import { Sidebar } from "./sidebar";
 // Es un componente de cliente ("use client") porque recuerda dos cosas que
 // cambian con tus clics: si el sidebar está colapsado (computadora) y si el
 // menú está abierto (celular).
-export function AppShell({ userMenu, children }: { userMenu: ReactNode; children: ReactNode }) {
+export function AppShell({ userMenu, logos, children }: { userMenu: ReactNode; logos: Record<string, string>; children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -58,7 +58,7 @@ export function AppShell({ userMenu, children }: { userMenu: ReactNode; children
             collapsed ? "md:w-16" : "md:w-64",
           ].join(" ")}
         >
-          <Sidebar collapsed={collapsed} onNavigate={() => setMobileOpen(false)} />
+          <Sidebar collapsed={collapsed} logos={logos} onNavigate={() => setMobileOpen(false)} />
 
           {/* Botón para colapsar: solo en computadora */}
           <button

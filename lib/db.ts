@@ -111,6 +111,33 @@ export function ensureSchema() {
         source      text          NOT NULL DEFAULT 'app'
       )`;
     await sql`CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL)`;
+
+    // SPA de Playdoit (3 dic 2026, ver lib/spa.ts y lib/spa-tracker.ts). Una fila por partido de fútbol:
+    //   *_prob = % de que ese equipo se ponga 1 gol arriba en algún momento (final) y *_raw (sin calibración)
+    //   *_odds = momio americano del SPA que escribiste de Playdoit (puede quedar vacío)
+    //   rec_* = lo que recomendaba la app justo antes del partido (favorito o contrario)
+    //   *_led = si de verdad estuvo arriba alguna vez (se llena al terminar)
+    await sql`
+      CREATE TABLE IF NOT EXISTS spa (
+        league_id  text        NOT NULL,
+        event_id   text        NOT NULL,
+        kickoff    timestamptz NOT NULL,
+        home       text        NOT NULL,
+        away       text        NOT NULL,
+        home_prob  smallint,
+        away_prob  smallint,
+        home_raw   smallint,
+        away_raw   smallint,
+        home_odds  smallint,
+        away_odds  smallint,
+        rec_side   text,
+        rec_kind   text,
+        home_led   boolean,
+        away_led   boolean,
+        settled_at timestamptz,
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (league_id, event_id)
+      )`;
   })().catch((err) => {
     schemaReady = null; // si falló, que lo vuelva a intentar la próxima vez
     throw err;

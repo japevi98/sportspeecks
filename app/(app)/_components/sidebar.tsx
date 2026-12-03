@@ -2,17 +2,20 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { SPORTS } from "@/lib/leagues";
+import { LeagueLogoImg } from "./league-logo-img";
 
 type Props = {
   /** true = modo angosto (solo íconos), en computadora */
   collapsed: boolean;
+  /** Logo oficial de cada liga (de ESPN), por id */
+  logos: Record<string, string>;
   /** Se llama al tocar un enlace, para cerrar el menú en celular */
   onNavigate: () => void;
 };
 
-export function Sidebar({ collapsed, onNavigate }: Props) {
+export function Sidebar({ collapsed, logos, onNavigate }: Props) {
   const pathname = usePathname();
   // Qué deportes están desplegados (por defecto, todos abiertos).
   const [closed, setClosed] = useState<Record<string, boolean>>({});
@@ -53,7 +56,7 @@ export function Sidebar({ collapsed, onNavigate }: Props) {
                     <NavLink
                       key={league.id}
                       href={href}
-                      icon={league.flag}
+                      icon={<LeagueLogoImg src={logos[league.id]} name={league.name} />}
                       active={pathname === href}
                       labelClass={label}
                       onClick={onNavigate}
@@ -94,7 +97,7 @@ function SectionTitle({ collapsed, children }: { collapsed: boolean; children: s
 
 function NavLink(props: {
   href: string;
-  icon: string;
+  icon: ReactNode;
   active: boolean;
   labelClass: string;
   onClick: () => void;
@@ -114,7 +117,7 @@ function NavLink(props: {
         active ? "bg-brand/15 font-semibold text-brand" : "text-text hover:bg-card2",
       ].join(" ")}
     >
-      <span className="w-5 text-center text-base">{icon}</span>
+      <span className="flex w-5 shrink-0 justify-center text-base">{icon}</span>
       <span className={`flex-1 truncate ${labelClass}`}>{children}</span>
     </Link>
   );

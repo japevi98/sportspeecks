@@ -9,6 +9,9 @@ import { buildPick, soccerDists, usDists, type MatchPick } from "./bet-pick";
 import { expectedValue } from "./odds";
 import { getScoreboard, getStandings, type EspnEvent } from "./espn";
 import { getLeague, TIME_ZONE, type League } from "./leagues";
+import { getSpaModel, matchSpa, spaReady } from "./spa";
+import { clubEloBackup } from "./clubelo";
+import { whoLed } from "./spa-math";
 import { leagueGoalAverage, predictSoccer, predictUs, toPercents } from "./model";
 
 // Aquí se juntan los datos reales de ESPN con los modelos para armar los picks
@@ -57,6 +60,13 @@ export type UpcomingMatch = MatchBase & {
   market?: MarketInfo;
   /** Pick recomendado: mejor apuesta de resultado + over/under (ver lib/bet-pick.ts) */
   pick?: MatchPick;
+  /**
+   * Solo fútbol: SPA de Playdoit = % de que cada equipo se ponga 1 gol arriba en algún
+   * momento (ver lib/spa.ts). `raw*` = sin la corrección de la calibración.
+   */
+  spa?: { home: number; away: number; rawHome: number; rawAway: number; calibrating?: boolean };
+  /** true = liga en modo observación: se muestran los %, pero nada se recomienda (ver League.observe) */
+  observe?: boolean;
 };
 
 export type MarketInfo = {
@@ -96,10 +106,21 @@ export type FinishedMatch = MatchBase & {
   /** En vivo: periodo y reloj de ESPN (para el cálculo en vivo) */
   period?: number;
   clock?: string;
+  /** Solo fútbol, si ESPN dio los minutos de los goles: quién estuvo arriba alguna vez (para calificar el SPA) */
+  spaLed?: { home: boolean; away: boolean };
 };
 
 export type LeagueData =
-  | { ok: true; upcoming: UpcomingMatch[]; finished: FinishedMatch[]; updatedAt: string }
+  | {
+      ok: true;
+      upcoming: UpcomingMatch[];
+      finished: FinishedMatch[];
+      updatedAt: string;
+      /** Liga en modo observación (todavía no recomienda) */
+      observe?: boolean;
+      /** Equipos que no se pudieron emparejar con ClubElo (si la liga lo usa) */
+      unmatched?: string[];
+    }
   | { ok: false; error: string; updatedAt: string };
 
 // ── Ventanas de tiempo ────────────────────────────────
@@ -158,9 +179,9 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
   }
 
   try {
-    const [patch, standings, clubElo, usElo, ...boards] = await Promise.all([
+    const [fullPatch, standings, clubElo, usElo, spaModel, ...boards] = await Promise.all([
       // Parche diario: mezcla del 1X2 y ajustes de hándicap/over-under de esta liga (lib/patch.ts)
-      getModelPatch().then((p) => leaguePatch(p, league.id)),
+      getModelPatch(),
       getCachedStandings(league.espn),
       // Elo de clubes (solo fútbol). Si falla, seguimos con el modelo de la tabla.
       league.kind === "soccer"
@@ -176,8 +197,23 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
             return null;
           })
         : null,
+      // SPA (solo fútbol): perfiles aprendidos de los minutos de los goles. Si falla, se usa uno parejo.
+      // (Va después del Elo porque los dos leen el mismo historial: así ese historial se descarga una sola vez.)
+      league.kind === "soccer"
+        ? getClubRatings()
+            .catch(() => null)
+            .then(() => getSpaModel())
+            .catch((err) => {
+              console.error("[spa]", err);
+              return null;
+            })
+        : null,
       ...datesToFetch(league, now).map((d) => getScoreboard(league.espn, d)),
     ]);
+
+    const patch = leaguePatch(fullPatch, league.id);
+    // Modo observación: hasta que actives la liga con el botón de Inicio.
+    const observing = Boolean(league.observe && !fullPatch.observeOn?.[league.id]);
 
     // Juntamos todo y quitamos repetidos (un partido puede salir en dos días).
     const events = new Map<string, EspnEvent>();
@@ -185,6 +221,20 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
 
     const w = windowFor(league);
     const all = [...events.values()].sort((a, b) => a.date.localeCompare(b.date));
+    // ClubElo de respaldo (Conference): para equipos que nuestro Elo no conoce bien.
+    const backup =
+      league.clubElo && clubElo
+        ? await clubEloBackup(
+            clubElo,
+            all.filter((e) => e.state === "pre").flatMap((e) => [
+              { id: e.home.id, name: e.home.name },
+              { id: e.away.id, name: e.away.name },
+            ]),
+          ).catch((err) => {
+            console.error("[clubelo]", err);
+            return null;
+          })
+        : null;
     const avgGoals = leagueGoalAverage(standings.map(([, s]) => ({ gp: s.gp, gf: s.pf, ga: s.pa })));
 
     const upcoming: UpcomingMatch[] = [];
@@ -210,7 +260,7 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         if (t > now + w.aheadDays * DAY || t < now - DAY) continue;
         // ESPN marca como "pre" también los aplazados
         if (/postponed|canceled|cancelled/i.test(e.detail)) continue;
-        const p = predict(league, e, base, standings, avgGoals, clubElo, usElo);
+        const p = predict(league, e, base, standings, avgGoals, clubElo, usElo, backup?.ratings);
         pickCtx.set(e.id, p.ctx);
         upcoming.push({ ...p.match, soon: t <= now + SOON_DAYS * DAY, alerts: [] });
       } else {
@@ -228,6 +278,7 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
           detail: e.detail,
           period: e.period,
           clock: e.clock,
+          spaLed: league.kind === "soccer" && e.state === "post" ? spaLedOf(e) : undefined,
         });
       }
     }
@@ -264,19 +315,52 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         m.market = marketInfo(m, mk.fair, mk.best, mk.source, league);
       }
       // El pick recomendado se arma con la probabilidad FINAL.
-      m.pick = buildMatchPick(league, m, pickCtx.get(m.id)!, e, lineups.get(m.id) ?? false, patch);
+      const ctx = pickCtx.get(m.id)!;
+      m.pick = buildMatchPick(league, m, ctx, e, lineups.get(m.id) ?? false, patch);
+      // SPA: mismos goles totales del modelo, repartidos según la probabilidad final.
+      if (ctx.kind === "soccer") {
+        m.spa = matchSpa(spaModel, league.espn, ctx.xgHome, ctx.xgAway, m.hp, m.ap);
+        // Liga nueva cuyo SPA todavía no pasa la prueba: se muestra, no se recomienda.
+        if (league.spaCalibrate && !spaReady(spaModel, league.espn)) m.spa.calibrating = true;
+      }
+      // Modo observación: lo que hubiera sido pick se guarda como "sin pick" (se mide, no se recomienda).
+      if (observing) {
+        m.observe = true;
+        if (m.pick) {
+          m.pick.noPick = m.pick.side ?? m.pick.noPick;
+          m.pick.side = undefined;
+          m.pick.totalNoPick = m.pick.total ?? m.pick.totalNoPick;
+          m.pick.total = undefined;
+        }
+      }
     }
 
     // Pistas del radar 🔭 (necesitan las alertas de arriba).
     for (const m of upcoming) if (m.market?.radar) m.market.radar.clues = radarClues(m, events.get(m.id)!, usElo);
 
     cacheLife({ stale: 300, revalidate: 600, expire: 3600 }); // refresca cada ~10 min
-    return { ok: true, upcoming, finished: finished.reverse(), updatedAt };
+    return {
+      ok: true,
+      upcoming,
+      finished: finished.reverse(),
+      updatedAt,
+      observe: observing || undefined,
+      unmatched: backup?.unmatched.length ? [...new Set(backup.unmatched)] : undefined,
+    };
   } catch (err) {
     console.error(`[picks] ${league.id}:`, err);
     cacheLife({ stale: 30, revalidate: 60, expire: 120 }); // si falló, reintenta pronto
     return { ok: false, error: "No se pudieron cargar los datos de ESPN en este momento.", updatedAt };
   }
+}
+
+/** Quién estuvo arriba alguna vez, solo si los goles con minuto cuadran con el marcador. */
+function spaLedOf(e: EspnEvent) {
+  const g = e.goals;
+  if (!g) return undefined;
+  const hs = Number(e.home.score), as = Number(e.away.score);
+  if (g.filter((x) => x.side === "home").length !== hs || g.filter((x) => x.side === "away").length !== as) return undefined;
+  return whoLed(g);
 }
 
 /** La tabla de posiciones cambia poco: se guarda ~1 hora. */
@@ -295,6 +379,7 @@ function predict(
   avgGoals: number,
   clubElo: ClubRatings | null,
   usElo: UsRatings | null,
+  extra?: Record<string, number>,
 ): { match: Omit<UpcomingMatch, "soon" | "alerts">; ctx: PickCtx } {
   const standings = new Map(standingsList);
   const h = standings.get(e.home.id);
@@ -303,7 +388,7 @@ function predict(
   if (league.kind === "soccer") {
     // Primero Elo (más acertado). Si algún club tiene pocos partidos en el
     // historial, usamos el modelo de la tabla como antes.
-    const elo = clubElo && predictClub(clubElo, league.espn, e.home.id, e.away.id);
+    const elo = clubElo && predictClub(clubElo, league.espn, e.home.id, e.away.id, extra);
     const p =
       elo ??
       predictSoccer(
@@ -312,8 +397,10 @@ function predict(
         avgGoals,
       );
     const [hp, dp, ap] = toPercents([p.home, p.draw, p.away]);
+    const usedBackup = Boolean(extra && (extra[e.home.id] !== undefined || extra[e.away.id] !== undefined));
+    const r = (id: string) => Math.round(extra?.[id] ?? clubElo!.ratings[id]);
     const source = elo
-      ? `Elo ${Math.round(clubElo!.ratings[e.home.id])} – ${Math.round(clubElo!.ratings[e.away.id])}`
+      ? `Elo ${r(e.home.id)} – ${r(e.away.id)}${usedBackup ? " (con ClubElo)" : ""}`
       : "Modelo de tabla";
     const xg = `${source} · Goles esperados ${p.xgHome.toFixed(1)} – ${p.xgAway.toFixed(1)} · Más de 2.5: ${Math.round(p.over25 * 100)}%`;
     return {

@@ -5,6 +5,7 @@ import type { FinishedMatch } from "@/lib/picks";
 import type { SavedLeg, SavedPrediction } from "@/lib/tracker";
 import { LegResultCell, ResultBadge } from "./leg-result";
 import { Teams, Th } from "./picks-table";
+import { LeagueName } from "./league-logo";
 
 // "En vivo" (arriba de los picks de cada liga) y "Resultados recientes" (abajo),
 // los dos con lo que había dicho el modelo antes del partido.
@@ -63,7 +64,7 @@ export function LiveCard({ league, m, showLeague = false }: { league: League; m:
         <div>
           {showLeague && (
             <div className="text-[11px] text-muted">
-              {league.flag} {league.name}
+              <LeagueName league={league} size={14} />
             </div>
           )}
           <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
@@ -82,7 +83,7 @@ export function LiveCard({ league, m, showLeague = false }: { league: League; m:
             <div className="tabular-nums">
               {soccer ? `L ${pre.hp} · E ${pre.dp} · V ${pre.ap}` : `L ${pre.hp} · V ${pre.ap}`}
             </div>
-            <LegNowLine title="Pick" leg={pre.side} hs={m.homeScore} as={m.awayScore} soccer={soccer} />
+            <LegNowLine title="Pick recomendado" pick leg={pre.side} hs={m.homeScore} as={m.awayScore} soccer={soccer} />
             <LegNowLine title="O/U" leg={pre.total} hs={m.homeScore} as={m.awayScore} soccer={soccer} />
           </div>
           {/* Ahora */}
@@ -119,7 +120,7 @@ export function LiveCard({ league, m, showLeague = false }: { league: League; m:
 }
 
 /** Un pick de antes del partido y cómo va con el marcador actual. */
-function LegNowLine({ title, leg, hs, as, soccer }: { title: string; leg: SavedLeg | null; hs: number; as: number; soccer: boolean }) {
+function LegNowLine({ title, leg, hs, as, soccer, pick = false }: { title: string; leg: SavedLeg | null; hs: number; as: number; soccer: boolean; pick?: boolean }) {
   if (!leg) return null;
   const now = Number.isFinite(hs) && Number.isFinite(as) ? legNow(leg, hs, as) : null;
   // Un "Más de" que ya pasó la línea ya está ganado; un "Menos de" que la pasó, perdido.
@@ -140,7 +141,7 @@ function LegNowLine({ title, leg, hs, as, soccer }: { title: string; leg: SavedL
   const cls = now === "win" || (locked && leg.kind === "over") ? "text-brand" : now === "push" ? "text-muted" : "text-danger";
   return (
     <div className="mt-0.5">
-      <span className="text-muted">{title}:</span> {!leg.isPick && "🔴 "}
+      <span className={pick ? "font-semibold text-pick" : "text-muted"}>{title}:</span> {!leg.isPick && "🔴 "}
       {leg.label}
       {leg.prob !== null && ` ${leg.prob}%`}
       {leg.odds !== null && <span className="text-muted"> {fmtOdds(leg.odds)}</span>}
@@ -184,9 +185,9 @@ export function ResultsGroup({ matches, saved }: { matches: FinishedMatch[]; sav
       {preds.length > 0 && (
         <div className="mb-3 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
           <Summary label="1X2" t={x12} />
-          <Summary label="Pick recomendado" t={picks} />
           <Summary label="Over/Under" t={ou} />
           <Summary label="Hándicap" t={spread} />
+          <Summary label="Pick recomendado" t={picks} pick />
         </div>
       )}
       <div className="overflow-x-auto rounded-lg border border-line border-l-4 border-l-brand/70">
@@ -196,9 +197,9 @@ export function ResultsGroup({ matches, saved }: { matches: FinishedMatch[]; sav
               <Th className="text-left">Partido</Th>
               <Th>Resultado</Th>
               <Th className="text-left">1X2 del modelo</Th>
-              <Th className="text-left">Pick</Th>
               <Th className="text-left">Over/Under</Th>
               <Th className="text-left">Hándicap</Th>
+              <Th className="bg-pick/10 text-left text-pick">Pick recomendado</Th>
             </tr>
           </thead>
           {days.map(({ day, rows }) => (
@@ -228,13 +229,13 @@ export function ResultsGroup({ matches, saved }: { matches: FinishedMatch[]; sav
                           </div>
                         </td>
                         <td className="px-3 py-2">
-                          <LegResultCell leg={p.side} />
-                        </td>
-                        <td className="px-3 py-2">
                           <LegResultCell leg={p.total} />
                         </td>
                         <td className="px-3 py-2">
                           <LegResultCell leg={p.spread} />
+                        </td>
+                        <td className="bg-pick/[0.06] px-3 py-2">
+                          <LegResultCell leg={p.side} />
                         </td>
                       </>
                     ) : (
@@ -253,10 +254,11 @@ export function ResultsGroup({ matches, saved }: { matches: FinishedMatch[]; sav
   );
 }
 
-function Summary({ label, t }: { label: string; t: { wins: number; n: number } }) {
+function Summary({ label, t, pick = false }: { label: string; t: { wins: number; n: number }; pick?: boolean }) {
+  // pick = el cuadrito del "Pick recomendado", en morado como su columna
   return (
-    <div className="rounded-lg border border-line bg-card p-2">
-      <div className="text-[11px] text-muted">{label}</div>
+    <div className={`rounded-lg border p-2 ${pick ? "border-pick/40 bg-pick/10" : "border-line bg-card"}`}>
+      <div className={`text-[11px] ${pick ? "font-semibold text-pick" : "text-muted"}`}>{label}</div>
       <div className="text-lg font-extrabold tabular-nums">{t.n ? `${t.wins}/${t.n}` : "—"}</div>
       <div className="text-[11px] text-muted">{t.n ? `${Math.round((t.wins / t.n) * 100)}% acertado` : "aún sin calificar"}</div>
     </div>

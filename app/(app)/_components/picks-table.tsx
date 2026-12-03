@@ -3,6 +3,10 @@ import type { ReactNode } from "react";
 import type { League } from "@/lib/leagues";
 import type { MatchPick, PickGrade, PickLeg } from "@/lib/bet-pick";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
+import { LeagueLogo } from "./league-logo";
+import { SpaBox } from "./spa-box";
+import { getSpaOdds } from "@/lib/spa-tracker";
+import { hasDb } from "@/lib/db";
 import {
   confidenceOf,
   recProbability,
@@ -11,8 +15,10 @@ import {
 } from "@/lib/picks";
 
 // Tabla de picks con estilo "vidrio". Cada liga es un panel; cada partido es
-// una fila con 6 columnas:
-//   Partido · Probabilidad · Ganador (con su confianza) · Pick ML · Pick Hándicap · Pick O/U
+// una fila con 7 columnas:
+//   Partido · Probabilidad · Ganador (con su confianza) · Pick ML · Pick Hándicap · Pick O/U · Pick recomendado
+// "Pick recomendado" (en morado) = la mejor apuesta de resultado del partido (ML o hándicap).
+// En fútbol, antes del Pick recomendado va "SPA recomendado" (Súper Pago Anticipado de Playdoit, ver lib/spa.ts).
 // En celular, en vez de tabla, cada partido es una tarjeta (no hay que deslizar).
 
 const CONF: Record<Confidence, { label: string; pill: string; dot: string }> = {
@@ -21,7 +27,9 @@ const CONF: Record<Confidence, { label: string; pill: string; dot: string }> = {
   baja: { label: "Baja", pill: "bg-danger text-white", dot: "bg-danger" },
 };
 
-export function PicksGroup({
+type SpaOddsMap = Map<string, { home: number | null; away: number | null }>;
+
+export async function PicksGroup({
   league,
   matches,
   showLeagueLink = false,
@@ -30,6 +38,15 @@ export function PicksGroup({
   matches: UpcomingMatch[];
   showLeagueLink?: boolean;
 }) {
+  // SPA: momios de Playdoit que ya escribiste (solo fútbol)
+  const showSpa = league.kind === "soccer" && matches.some((m) => m.spa);
+  const spaOdds: SpaOddsMap = showSpa
+    ? await getSpaOdds(league.id, matches.map((m) => m.id)).catch((err) => {
+        console.error("[spa] momios:", err);
+        return new Map();
+      })
+    : new Map();
+  const spa = showSpa ? { odds: spaOdds, canSave: hasDb() } : undefined;
   return (
     <section className="mb-8">
       <GroupTitle league={league} count={matches.length} link={showLeagueLink} />
@@ -39,7 +56,7 @@ export function PicksGroup({
         <>
           {/* Computadora: tabla */}
           <div className="glass hidden overflow-x-auto rounded-2xl border border-line md:block">
-            <table className="w-full min-w-[1000px] border-collapse text-sm">
+            <table className={`w-full ${spa ? "min-w-[1350px]" : "min-w-[1150px]"} border-collapse text-sm`}>
               <thead>
                 <tr className="border-b border-line text-[11px] tracking-wide text-muted uppercase">
                   <Th className="text-left">Partido</Th>
@@ -48,11 +65,13 @@ export function PicksGroup({
                   <Th className="text-left">Pick ML</Th>
                   <Th className="text-left">Pick hándicap</Th>
                   <Th className="text-left">Pick over/under</Th>
+                  {spa && <Th className="text-left text-warn">SPA recomendado</Th>}
+                  <Th className="bg-pick/10 text-left text-pick">Pick recomendado</Th>
                 </tr>
               </thead>
               <tbody>
                 {matches.map((m) => (
-                  <PickRow key={m.id} m={m} leagueId={league.id} />
+                  <PickRow key={m.id} m={m} leagueId={league.id} spa={spa} />
                 ))}
               </tbody>
             </table>
@@ -61,7 +80,7 @@ export function PicksGroup({
           {/* Celular: tarjetas */}
           <div className="space-y-3 md:hidden">
             {matches.map((m) => (
-              <PickCard key={m.id} m={m} leagueId={league.id} />
+              <PickCard key={m.id} m={m} leagueId={league.id} spa={spa} />
             ))}
           </div>
         </>
@@ -70,7 +89,9 @@ export function PicksGroup({
   );
 }
 
-function PickRow({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
+type SpaProps = { odds: SpaOddsMap; canSave: boolean };
+
+function PickRow({ m, leagueId, spa }: { m: UpcomingMatch; leagueId: string; spa?: SpaProps }) {
   const legs = pickLegs(m.pick);
   return (
     <tr className="border-t border-line/70 align-top transition-colors first:border-t-0 hover:bg-white/[0.03]">
@@ -84,20 +105,28 @@ function PickRow({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
         <Winner m={m} />
       </td>
       <td className="min-w-[150px] px-3 py-3">
-        <PickBox leg={legs.ml} main={legs.main} />
+        <PickBox leg={legs.ml} observe={m.observe} />
       </td>
       <td className="min-w-[150px] px-3 py-3">
-        <PickBox leg={legs.spread} main={legs.main} />
+        <PickBox leg={legs.spread} observe={m.observe} />
       </td>
       <td className="min-w-[160px] px-3 py-3">
-        <PickBox leg={legs.total} />
+        <PickBox leg={legs.total} observe={m.observe} />
         <PickFooter pick={m.pick} />
+      </td>
+      {spa && (
+        <td className="min-w-[210px] px-3 py-3">
+          <SpaCell m={m} leagueId={leagueId} spa={spa} />
+        </td>
+      )}
+      <td className="min-w-[160px] bg-pick/[0.06] px-3 py-3">
+        <PickBox leg={legs.main} observe={m.observe} />
       </td>
     </tr>
   );
 }
 
-function PickCard({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
+function PickCard({ m, leagueId, spa }: { m: UpcomingMatch; leagueId: string; spa?: SpaProps }) {
   const legs = pickLegs(m.pick);
   return (
     <div className="glass space-y-3 rounded-2xl border border-line p-3">
@@ -108,13 +137,21 @@ function PickCard({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
       <ProbBar m={m} />
       <div className="divide-y divide-line/70 rounded-xl bg-white/[0.03]">
         <CardLine label="ML">
-          <PickBox leg={legs.ml} main={legs.main} />
+          <PickBox leg={legs.ml} observe={m.observe} />
         </CardLine>
         <CardLine label="Hándicap">
-          <PickBox leg={legs.spread} main={legs.main} />
+          <PickBox leg={legs.spread} observe={m.observe} />
         </CardLine>
         <CardLine label="O/U">
-          <PickBox leg={legs.total} />
+          <PickBox leg={legs.total} observe={m.observe} />
+        </CardLine>
+        {spa && (
+          <CardLine label="SPA">
+            <SpaCell m={m} leagueId={leagueId} spa={spa} />
+          </CardLine>
+        )}
+        <CardLine label="Recom." pick>
+          <PickBox leg={legs.main} observe={m.observe} />
         </CardLine>
       </div>
       <PickFooter pick={m.pick} />
@@ -122,10 +159,28 @@ function PickCard({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
   );
 }
 
-function CardLine({ label, children }: { label: string; children: ReactNode }) {
+/** ¿Ya empezó? (componente de servidor: se evalúa al armar la página) */
+const hasStarted = (kickoff: string) => Date.parse(kickoff) <= Date.now();
+
+/** SPA de Playdoit del partido (solo fútbol): % de cada lado, momio justo y la cajita del momio. */
+function SpaCell({ m, leagueId, spa }: { m: UpcomingMatch; leagueId: string; spa: SpaProps }) {
+  if (!m.spa) return <span className="text-xs text-muted">—</span>;
   return (
-    <div className="flex gap-3 px-3 py-2">
-      <span className="w-16 shrink-0 pt-0.5 text-[11px] font-semibold tracking-wide text-muted uppercase">{label}</span>
+    <SpaBox
+      info={{ leagueId, eventId: m.id, kickoff: m.kickoff, home: m.home, away: m.away, probs: m.spa }}
+      initial={spa.odds.get(m.id) ?? { home: null, away: null }}
+      canSave={spa.canSave}
+      started={hasStarted(m.kickoff)}
+      observe={m.observe}
+      calibrating={m.spa.calibrating}
+    />
+  );
+}
+
+function CardLine({ label, children, pick = false }: { label: string; children: ReactNode; pick?: boolean }) {
+  return (
+    <div className={`flex gap-3 px-3 py-2 ${pick ? "bg-pick/[0.08]" : ""}`}>
+      <span className={`w-16 shrink-0 pt-0.5 text-[11px] font-semibold tracking-wide uppercase ${pick ? "text-pick" : "text-muted"}`}>{label}</span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
@@ -135,7 +190,8 @@ function CardLine({ label, children }: { label: string; children: ReactNode }) {
  * Qué apuesta va en cada columna:
  * - ML y hándicap: el pick del modelo si es de ese tipo; si no, la opción más probable de ese tipo (como dato).
  * - Over/under: el pick, o la opción más probable si no hay pick.
- * `main` = la mejor apuesta de resultado del partido (se marca con ⭐).
+ * `main` = la mejor apuesta de resultado del partido (columna morada "Pick recomendado").
+ *   Si ninguna llega a pick, se muestra la que más se acercó (apagada, como dato).
  */
 function pickLegs(p?: MatchPick) {
   if (!p) return {};
@@ -145,7 +201,7 @@ function pickLegs(p?: MatchPick) {
     if (market === "spread") return p.spread;
     return p.options.filter((o) => o.market === "ml").sort((a, b) => b.prob - a.prob)[0];
   };
-  return { ml: of("ml"), spread: of("spread"), total: p.total ?? p.totalNoPick, main: p.side };
+  return { ml: of("ml"), spread: of("spread"), total: p.total ?? p.totalNoPick, main: p.side ?? p.noPick };
 }
 
 /** Primera columna: cuándo, quién juega y avisos. */
@@ -255,16 +311,23 @@ const GRADE: Record<PickGrade, { icon: string; text: string; badge: string; tip:
   no: { icon: "🔴", text: "Sin pick", badge: "bg-white/10 text-muted", tip: "No llega a 66 %: no se recomienda" },
 };
 
+const OBSERVE_GRADE = {
+  icon: "👀",
+  text: "En observación",
+  badge: "bg-white/10 text-muted",
+  tip: "Liga en modo observación: se guarda y se califica, pero todavía no se recomienda",
+};
+
 /**
  * Una apuesta: arriba qué apostar y a qué momio; abajo el % y la etiqueta.
  * Si no es 🟢/🟡 (o una regla la bloquea) se ve apagada: es solo un dato.
  */
-function PickBox({ leg, main }: { leg?: PickLeg; main?: PickLeg }) {
+function PickBox({ leg, observe = false }: { leg?: PickLeg; observe?: boolean }) {
   if (!leg) return <span className="text-xs text-muted">—</span>;
   const blocked = Boolean(leg.blocked);
-  const g = leg.grade ? GRADE[blocked ? "no" : leg.grade] : undefined;
-  const isPick = !blocked && (leg.grade === "derecha" || leg.grade === "parlay" || leg.grade === "caro");
-  const star = isPick && leg === main;
+  // En observación (👀) nada es pick: se ve apagado, solo como dato.
+  const g = leg.grade ? (observe ? OBSERVE_GRADE : GRADE[blocked ? "no" : leg.grade]) : undefined;
+  const isPick = !observe && !blocked && (leg.grade === "derecha" || leg.grade === "parlay" || leg.grade === "caro");
 
   let tip = g ? g.tip : "Probabilidad final. Sin momio para ponerle etiqueta.";
   if (leg.marketProb !== undefined) {
@@ -287,7 +350,6 @@ function PickBox({ leg, main }: { leg?: PickLeg; main?: PickLeg }) {
         ) : (
           <span className="text-muted">sin momio</span>
         )}
-        {star && <span title="La mejor apuesta de resultado de este partido">⭐</span>}
         {isPick && leg.tag === "valor" && leg.grade !== "caro" && <span title="EV ≥ 5 % y cerca de lo que dice la casa">💰</span>}
       </div>
       {isPick && leg.valeSi !== undefined && <div className="text-muted">Vale si {fmtOdds(leg.valeSi)} o mejor</div>}
@@ -376,7 +438,8 @@ export function ConfidenceLegend() {
         <span>🟢 Parlay (≥ -250 y ≥ 74 %)</span>
         <span>🟡 Caro</span>
         <span>🔴 Sin pick</span>
-        <span>⭐ Mejor del partido</span>
+        <span className="font-semibold text-pick">Morado = Pick recomendado (lo mejor del partido)</span>
+        <span>👀 En observación (todavía no recomienda)</span>
       </div>
     </div>
   );
@@ -385,7 +448,7 @@ export function ConfidenceLegend() {
 function GroupTitle({ league, count, link }: { league: League; count: number; link: boolean }) {
   const title = (
     <>
-      <span>{league.flag}</span> {league.name}
+      <LeagueLogo league={league} size={20} /> {league.name}
     </>
   );
   return (

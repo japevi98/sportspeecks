@@ -13,6 +13,7 @@
   --green: #00c853;
   --red: #ff3b30;
   --amber: #ffb300;
+  --violet: #b388ff; /* columna "Pick recomendado" */
 }
 
 @theme inline {
@@ -25,6 +26,7 @@
   --color-brand: var(--green);
   --color-danger: var(--red);
   --color-warn: var(--amber);
+  --color-pick: var(--violet);
   --font-sans: var(--font-inter);
 }
 
