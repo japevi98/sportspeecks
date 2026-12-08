@@ -8,6 +8,7 @@ import { getModelPatch, leaguePatch, type LeaguePatch } from "./patch";
 import { buildPick, soccerDists, usDists, type MatchPick } from "./bet-pick";
 import { expectedValue } from "./odds";
 import { getScoreboard, getStandings, type EspnEvent } from "./espn";
+import { getTeamsForm, type FormGame } from "./form";
 import { getLeague, TIME_ZONE, type League } from "./leagues";
 import { getSpaModel, matchSpa, spaReady } from "./spa";
 import { clubEloBackup } from "./clubelo";
@@ -70,6 +71,9 @@ export type UpcomingMatch = MatchBase & {
   spa?: { home: number; away: number; rawHome: number; rawAway: number; calibrating?: boolean };
   /** true = liga en modo observación: se muestran los %, pero nada se recomienda (ver League.observe) */
   observe?: boolean;
+  /** Últimos 5 partidos de cada equipo, el más reciente al final (solo se muestra; ver lib/form.ts) */
+  homeForm?: FormGame[];
+  awayForm?: FormGame[];
 };
 
 export type MarketInfo = {
@@ -293,6 +297,18 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
       }
     }
 
+    // Forma (últimos 5) de los equipos que juegan pronto. Arranca ya y se espera abajo.
+    const formPromise = getTeamsForm(
+      league.espn,
+      upcoming.flatMap((m) => {
+        const e = events.get(m.id)!;
+        return [e.home.id, e.away.id];
+      }),
+    ).catch((err) => {
+      console.error("[forma]", err);
+      return {} as Record<string, FormGame[]>;
+    });
+
     // Alertas de alineación/bajas, todas en paralelo. En fútbol, también si ya
     // salieron las alineaciones (lo usa la regla del +hándicap contra un grande).
     const lineups = new Map<string, boolean>();
@@ -308,6 +324,13 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         lineups.set(m.id, lineup);
       }),
     );
+
+    const form = await formPromise;
+    for (const m of upcoming) {
+      const e = events.get(m.id)!;
+      m.homeForm = form[e.home.id];
+      m.awayForm = form[e.away.id];
+    }
 
     // Cuotas de las casas (solo si hay partidos en los próximos días, para no gastar consultas).
     const odds = upcoming.some((m) => m.soon)

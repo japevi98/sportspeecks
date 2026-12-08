@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { League } from "@/lib/leagues";
+import { TIME_ZONE, type League } from "@/lib/leagues";
+import type { FormGame } from "@/lib/form";
 import type { MatchPick, PickGrade, PickLeg } from "@/lib/bet-pick";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
 import { LeagueLogo } from "./league-logo";
@@ -214,8 +215,8 @@ function MatchInfo({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
         {m.note && <> · {m.note}</>}
       </div>
       <div className="space-y-0.5 font-semibold">
-        <TeamLine name={m.home} logo={m.homeLogo} pos={m.homePos} tag="L" />
-        <TeamLine name={m.away} logo={m.awayLogo} pos={m.awayPos} tag="V" />
+        <TeamLine name={m.home} logo={m.homeLogo} pos={m.homePos} form={m.homeForm} tag="L" />
+        <TeamLine name={m.away} logo={m.awayLogo} pos={m.awayPos} form={m.awayForm} tag="V" />
       </div>
       {(m.alerts.length > 0 || m.market?.value || m.market?.radar) && (
         <div className="space-y-1">
@@ -236,7 +237,7 @@ function MatchInfo({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
   );
 }
 
-function TeamLine({ name, logo, pos, tag }: { name: string; logo?: string; pos?: string; tag: string }) {
+function TeamLine({ name, logo, pos, form, tag }: { name: string; logo?: string; pos?: string; form?: FormGame[]; tag: string }) {
   return (
     <div className="flex items-center gap-1.5">
       <span className="w-3 text-[10px] font-bold text-muted">{tag}</span>
@@ -245,7 +246,42 @@ function TeamLine({ name, logo, pos, tag }: { name: string; logo?: string; pos?:
         <Pos pos={pos} />
         {name}
       </span>
+      <Form games={form} />
     </div>
+  );
+}
+
+const FORM_DOT: Record<FormGame["r"], { bg: string; word: string }> = {
+  W: { bg: "bg-brand", word: "Ganó" },
+  L: { bg: "bg-danger", word: "Perdió" },
+  D: { bg: "bg-muted", word: "Empate" },
+};
+
+const formDate = new Intl.DateTimeFormat("es-MX", { timeZone: TIME_ZONE, day: "numeric", month: "short" });
+
+/**
+ * Forma: últimos 5 partidos en circulitos de 8 px, el más reciente a la derecha.
+ * Al pasar el mouse (o tocarlo en el celular) sale rival, marcador y fecha.
+ * Es puro CSS (botón con foco), sin JavaScript.
+ */
+function Form({ games }: { games?: FormGame[] }) {
+  if (!games?.length) return null;
+  return (
+    <span className="ml-0.5 flex shrink-0 items-center gap-[3px]" aria-label="Últimos 5 partidos">
+      {games.map((g, i) => {
+        const d = FORM_DOT[g.r];
+        const lost = g.r === "D" && g.extra ? ` (perdió en ${g.extra})` : "";
+        const text = `${d.word}${lost} ${g.score} ${g.home ? "vs" : "en"} ${g.opp} · ${formDate.format(Date.parse(g.date))}`;
+        return (
+          <button key={i} type="button" className="group relative flex h-3.5 w-2.5 items-center justify-center" aria-label={text}>
+            <span className={`block h-2 w-2 rounded-full ${d.bg}`} />
+            <span className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1 hidden -translate-x-1/2 rounded-md border border-line bg-card px-2 py-1 text-[11px] font-medium whitespace-nowrap text-text shadow-lg group-hover:block group-focus:block">
+              {text}
+            </span>
+          </button>
+        );
+      })}
+    </span>
   );
 }
 
