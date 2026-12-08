@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { TIME_ZONE, type League } from "@/lib/leagues";
 import type { FormGame } from "@/lib/form";
+import type { ContextNote } from "@/lib/context-data";
 import type { MatchPick, PickGrade, PickLeg } from "@/lib/bet-pick";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
 import { LeagueLogo } from "./league-logo";
@@ -228,6 +229,7 @@ function MatchInfo({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
           {m.market && <MarketChips m={m} />}
         </div>
       )}
+      <ContextNoteView note={m.context} home={m.home} away={m.away} />
       {PROPS_LEAGUES.includes(leagueId) && (
         <Link href={`/partido/${leagueId}/${m.id}`} className="inline-block text-xs font-semibold text-brand hover:underline">
           📊 Ver props →
@@ -282,6 +284,45 @@ function Form({ games }: { games?: FormGame[] }) {
         );
       })}
     </span>
+  );
+}
+
+/**
+ * 🧭 Nota de contexto: qué factores aplicaron y hacia dónde movieron la probabilidad.
+ * Los que tienen peso 0 (no mejoraron el Brier en la prueba) salen como "solo info".
+ * Se abre y se cierra con un toque (sin JavaScript).
+ */
+function ContextNoteView({ note, home, away }: { note?: ContextNote; home: string; away: string }) {
+  if (!note?.items.length) return null;
+  const moved = note.pts ? `${note.pts > 0 ? "+" : ""}${note.pts} pts al local` : "solo información";
+  return (
+    <details className="group text-[11px]">
+      <summary className="cursor-pointer list-none text-muted hover:text-text">
+        🧭 Contexto ({note.items.length}): <span className={note.pts ? "font-semibold text-text" : ""}>{moved}</span>
+        <span className="ml-1 group-open:hidden">▸</span>
+        <span className="ml-1 hidden group-open:inline">▾</span>
+      </summary>
+      <ul className="mt-1 space-y-0.5 border-l border-line pl-2">
+        {note.items.map((it, i) => {
+          const who = it.favors === "home" ? home : it.favors === "away" ? away : null;
+          return (
+            <li key={i}>
+              <b>{it.label}:</b> {it.text}
+              {who && <span className="text-muted"> → ayuda a {who}</span>}{" "}
+              {it.pts ? (
+                <span className="font-semibold text-brand">
+                  ({it.pts > 0 ? "+" : ""}
+                  {it.pts} pts al local{it.source ? `, peso del ${it.source}` : ""})
+                </span>
+              ) : (
+                <span className="text-muted">(solo info)</span>
+              )}
+            </li>
+          );
+        })}
+        {note.notApplied && <li className="text-warn">No se aplicó: este partido usa el modelo de tabla (un equipo tiene pocos partidos).</li>}
+      </ul>
+    </details>
   );
 }
 

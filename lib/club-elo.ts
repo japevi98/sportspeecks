@@ -1,5 +1,6 @@
 import "server-only";
 import { cacheLife } from "next/cache";
+import { SOCCER_RHO, SOCCER_SLOPE } from "./context";
 import { predictFromGoals, type MatchPrediction } from "./elo";
 import { getScoreboard, type Goal } from "./espn";
 import { SPORTS, TIME_ZONE } from "./leagues";
@@ -23,14 +24,14 @@ const K = 20;
 /** Puntos de Elo extra por jugar en casa (solo para actualizar el rating). */
 const HOME_ELO = 75;
 /** Qué tanto cambia la diferencia de Elo los goles esperados. */
-const SLOPE = 0.6;
+const SLOPE = SOCCER_SLOPE; // 0.6 (vive en lib/context.ts para que la capa de contexto use el mismo)
 /**
  * Corrección de empates (Dixon-Coles). Sin ella el modelo daba 22.8 % de
  * empates y en la realidad hay 24.4 %; con -0.1 da 24.9 %. No cambia cuántos
  * picks acierta, pero los % quedan más cerca de la realidad (log loss 1.0003 → 0.9994),
  * que es lo que importa al comparar contra las cuotas.
  */
-const RHO = -0.1;
+const RHO = SOCCER_RHO; // -0.1
 /** Partidos mínimos que debe tener un club para usar su Elo. */
 export const MIN_GAMES = 8;
 /** Desde cuándo descargamos resultados. */
@@ -144,12 +145,14 @@ export function predictClub(
   homeId: string,
   awayId: string,
   extra?: Record<string, number>,
+  /** Ajuste de la capa de contexto, en puntos de Elo a favor del local (lib/context.ts) */
+  shift = 0,
 ): MatchPrediction | null {
   const ratingOf = (id: string) => ((cr.games[id] ?? 0) >= MIN_GAMES ? cr.ratings[id] : extra?.[id]);
   const rh = ratingOf(homeId), ra = ratingOf(awayId);
   if (rh === undefined || ra === undefined) return null;
   const [baseHome, baseAway] = cr.goals[league] ?? [1.5, 1.15];
-  const diff = rh - ra;
+  const diff = rh - ra + shift;
   return predictFromGoals(baseHome * Math.exp((SLOPE * diff) / 400), baseAway * Math.exp((-SLOPE * diff) / 400), RHO);
 }
 

@@ -9,6 +9,8 @@ import { buildPick, soccerDists, usDists, type MatchPick } from "./bet-pick";
 import { expectedValue } from "./odds";
 import { getScoreboard, getStandings, type EspnEvent } from "./espn";
 import { getTeamsForm, type FormGame } from "./form";
+import { getContextNotes, weightsFor, type ContextNote } from "./context-data";
+import { homePctShift } from "./context";
 import { getLeague, TIME_ZONE, type League } from "./leagues";
 import { getSpaModel, matchSpa, spaReady } from "./spa";
 import { clubEloBackup } from "./clubelo";
@@ -74,6 +76,8 @@ export type UpcomingMatch = MatchBase & {
   /** Últimos 5 partidos de cada equipo, el más reciente al final (solo se muestra; ver lib/form.ts) */
   homeForm?: FormGame[];
   awayForm?: FormGame[];
+  /** 🧭 Nota de contexto: factores que aplicaron y hacia dónde movieron la probabilidad (lib/context.ts) */
+  context?: ContextNote;
 };
 
 export type MarketInfo = {
@@ -251,6 +255,20 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
     // Posición en la tabla de cada equipo. En Champions/Europa/Conference la tabla es
     // la de la fase de liga: en eliminatorias no se muestra.
     const posById = new Map(standings.map(([id, s]) => [id, s.pos]));
+
+    // 🧭 Capa de contexto de los partidos por jugarse (pesos del parche diario). Si falla, sin nota.
+    const isCandidate = (e: EspnEvent) => {
+      const t = Date.parse(e.date);
+      return e.state === "pre" && t <= now + w.aheadDays * DAY && t >= now - DAY && !/postponed|canceled|cancelled/i.test(e.detail);
+    };
+    const notes = await getContextNotes(
+      league.espn,
+      all.filter(isCandidate).map((e) => ({ id: e.id, date: e.date, homeId: e.home.id, awayId: e.away.id })),
+      weightsFor(fullPatch.context, league.espn),
+    ).catch((err) => {
+      console.error("[contexto]", err);
+      return {} as Record<string, ContextNote>;
+    });
     const uefa = league.espn.startsWith("soccer/uefa.");
 
     for (const e of all) {
@@ -274,7 +292,7 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
         if (t > now + w.aheadDays * DAY || t < now - DAY) continue;
         // ESPN marca como "pre" también los aplazados
         if (/postponed|canceled|cancelled/i.test(e.detail)) continue;
-        const p = predict(league, e, base, standings, avgGoals, clubElo, usElo, backup?.ratings);
+        const p = predict(league, e, base, standings, avgGoals, clubElo, usElo, backup?.ratings, notes[e.id]);
         pickCtx.set(e.id, p.ctx);
         upcoming.push({ ...p.match, soon: t <= now + SOON_DAYS * DAY, alerts: [] });
       } else {
@@ -413,7 +431,23 @@ function predict(
   clubElo: ClubRatings | null,
   usElo: UsRatings | null,
   extra?: Record<string, number>,
+  note?: ContextNote,
 ): { match: Omit<UpcomingMatch, "soon" | "alerts">; ctx: PickCtx } {
+  const shift = note?.elo ?? 0;
+  // Copia de la nota con los puntos de % que movió cada factor (la original viene de la caché).
+  const withPts = (b: Parameters<typeof homePctShift>[0] | null): ContextNote | undefined => {
+    const items = [...(note?.items ?? [])];
+    if (e.weather && league.espn === "football/nfl")
+      items.push({ id: "weather", label: "Clima", text: `${e.weather.text}${e.weather.tempF !== undefined ? `, ${Math.round(e.weather.tempF)}°F` : ""} (sin historial para probarlo: solo información)`, favors: null, elo: 0 });
+    if (!items.length) return undefined;
+    if (!b) return { items, elo: 0, notApplied: shift !== 0 };
+    const r1 = (x: number) => Math.round(x * 10) / 10;
+    return {
+      items: items.map((it) => (it.elo ? { ...it, pts: r1(homePctShift(b, it.elo)) } : it)),
+      elo: shift,
+      pts: shift ? r1(homePctShift(b, shift)) : 0,
+    };
+  };
   const standings = new Map(standingsList);
   const h = standings.get(e.home.id);
   const a = standings.get(e.away.id);
@@ -421,7 +455,8 @@ function predict(
   if (league.kind === "soccer") {
     // Primero Elo (más acertado). Si algún club tiene pocos partidos en el
     // historial, usamos el modelo de la tabla como antes.
-    const elo = clubElo && predictClub(clubElo, league.espn, e.home.id, e.away.id, extra);
+    const elo = clubElo && predictClub(clubElo, league.espn, e.home.id, e.away.id, extra, shift);
+    const raw = shift && clubElo ? predictClub(clubElo, league.espn, e.home.id, e.away.id, extra) : elo;
     const p =
       elo ??
       predictSoccer(
@@ -448,13 +483,14 @@ function predict(
         model: { hp, dp, ap },
         over25: Math.round(p.over25 * 100),
         xg: { home: p.xgHome, away: p.xgAway },
+        context: withPts(raw ? { kind: "soccer", xgH: raw.xgHome, xgA: raw.xgAway } : null),
       },
       ctx: { kind: "soccer", xgHome: p.xgHome, xgAway: p.xgAway },
     };
   }
 
   // Primero Elo; si algún equipo tiene pocos partidos, el modelo de antes.
-  const elo = usElo && predictUsElo(usElo, e.home.id, e.away.id);
+  const elo = usElo && predictUsElo(usElo, e.home.id, e.away.id, shift);
   const pHome = elo ?? predictUs(league.espn, h, a);
   const [hp, ap] = toPercents([pHome, 1 - pHome]);
   const source = elo !== null && elo !== undefined
@@ -470,6 +506,11 @@ function predict(
       ap,
       rec: pickRec(hp, 0, ap),
       model: { hp, dp: 0, ap },
+      context: withPts(
+        elo !== null && elo !== undefined
+          ? { kind: "us", diff: usElo!.ratings[e.home.id] - usElo!.ratings[e.away.id] + usElo!.neutralHome }
+          : null,
+      ),
     },
     ctx: { kind: "us", projTotal: expectedTotal(standingsList, h, a) },
   };

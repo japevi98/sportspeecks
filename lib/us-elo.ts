@@ -47,8 +47,13 @@ export type UsRatings = {
   form?: Record<string, string>;
 };
 
-/** Recorre todos los partidos en orden y calcula el Elo de cada equipo. Función pura. */
-export function buildUsRatings(espnPath: string, list: UsGame[]): UsRatings {
+/**
+ * Recorre todos los partidos en orden y calcula el Elo de cada equipo. Función pura.
+ * `onMatch` (opcional) recibe cada partido con la diferencia de Elo de ANTES de jugarse
+ * (con la ventaja de local), solo si los dos ya tenían suficientes partidos. Lo usa la
+ * prueba de la capa de contexto (lib/context.ts).
+ */
+export function buildUsRatings(espnPath: string, list: UsGame[], onMatch?: (g: UsGame, diff: number) => void): UsRatings {
   const prm = PARAMS[espnPath];
   const r = new Map<string, number>();
   const season = new Map<string, number>();
@@ -63,6 +68,7 @@ export function buildUsRatings(espnPath: string, list: UsGame[]): UsRatings {
   for (const g of [...list].sort((a, b) => a.date.localeCompare(b.date))) {
     const rh = get(g.homeId, g.season), ra = get(g.awayId, g.season);
     const diff = rh - ra + (g.neutral ? 0 : prm.home);
+    if (onMatch && (games.get(g.homeId) ?? 0) >= MIN_GAMES && (games.get(g.awayId) ?? 0) >= MIN_GAMES) onMatch(g, diff);
     const expected = 1 / (1 + 10 ** (-diff / 400));
     const result = g.hs > g.as ? 1 : g.hs === g.as ? 0.5 : 0;
     // Diferencia del ganador: si el favorito gana por mucho, cuenta un poco menos.
@@ -81,11 +87,11 @@ export function buildUsRatings(espnPath: string, list: UsGame[]): UsRatings {
 }
 
 /** Probabilidad (0–1) de que gane el local según Elo, o null si falta historial. */
-export function predictUsElo(ur: UsRatings, homeId: string, awayId: string): number | null {
+export function predictUsElo(ur: UsRatings, homeId: string, awayId: string, shift = 0): number | null {
   const rh = ur.ratings[homeId], ra = ur.ratings[awayId];
   if (rh === undefined || ra === undefined) return null;
   if ((ur.games[homeId] ?? 0) < MIN_GAMES || (ur.games[awayId] ?? 0) < MIN_GAMES) return null;
-  return 1 / (1 + 10 ** (-(rh - ra + ur.neutralHome) / 400));
+  return 1 / (1 + 10 ** (-(rh - ra + ur.neutralHome + shift) / 400));
 }
 
 // ── Descarga (calendario de cada equipo: pocas peticiones) ──
@@ -141,6 +147,13 @@ async function teamSeason(espnPath: string, teamId: string, season: number, seas
 /** Ratings Elo de una liga (NBA, NHL o NFL). Se recalculan cada ~3 horas. */
 export async function getUsRatings(espnPath: string): Promise<UsRatings> {
   "use cache: remote";
+  const games = await loadUsGames(espnPath);
+  cacheLife({ stale: 1800, revalidate: 3 * 3600, expire: 86400 });
+  return buildUsRatings(espnPath, games);
+}
+
+/** Partidos terminados de la temporada actual y las 2 anteriores (cada calendario viene de su propia caché). */
+export async function loadUsGames(espnPath: string): Promise<UsGame[]> {
   const prm = PARAMS[espnPath];
   if (!prm) throw new Error(`Sin parámetros de Elo para ${espnPath}`);
   const current = currentSeason(prm);
@@ -160,7 +173,5 @@ export async function getUsRatings(espnPath: string): Promise<UsRatings> {
     }
   }
   if (failed > jobs.length * 0.1) throw new Error(`ESPN falló en ${failed} de ${jobs.length} calendarios`);
-
-  cacheLife({ stale: 1800, revalidate: 3 * 3600, expire: 86400 });
-  return buildUsRatings(espnPath, [...games.values()]);
+  return [...games.values()];
 }

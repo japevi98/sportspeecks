@@ -1,6 +1,8 @@
 import "server-only";
 import { ensureSchema, getSql, hasDb } from "./db";
 import { ALL_LEAGUES, getLeague, SPORTS, TIME_ZONE } from "./leagues";
+import { FACTOR_LABEL, T_MIN, type FactorId, type FactorWeight } from "./context";
+import { learnContextWeights, type LearnedContext } from "./context-data";
 
 // 🛠️ Parche diario del modelo: el "aprendizaje automático".
 //
@@ -18,6 +20,10 @@ import { ALL_LEAGUES, getLeague, SPORTS, TIME_ZONE } from "./leagues";
 // Para no volverse loco con pocos partidos: necesita un mínimo (30 para el 1X2,
 // 20 para hándicaps y totales), jala hacia "sin cambio" cuando hay pocos datos,
 // y nunca mueve más de 6 puntos ni sale del 30–70 % de mezcla.
+//
+// 4) 🧭 Capa de contexto (plan v0.5): vuelve a probar con partidos pasados cada
+//    factor (descanso, back-to-back, racha, motivación…) y decide su peso. Si
+//    un factor no mejora el Brier con claridad, su peso queda en 0 (ver lib/context.ts).
 //
 // También revisa si la NHL ya está lista para el parlay y lo avisa en una nota.
 // Y lo mismo con las ligas en modo observación (Conference League): cuando ya
@@ -47,6 +53,8 @@ export type ModelPatch = {
   observeReady?: Record<string, boolean>;
   /** Ligas en modo observación que Arturo ya activó (botón en Inicio): ya recomiendan */
   observeOn?: Record<string, boolean>;
+  /** Pesos de la capa de contexto por liga de fútbol (ruta de ESPN), "soccer", "nba", "nhl", "nfl" */
+  context?: LearnedContext;
   notes: string[];
 };
 
@@ -260,6 +268,15 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
       `Sin ajustes hoy: el modelo necesita al menos ${MIN_X12} partidos por liga para mover la mezcla del 1X2 y ${MIN_LEGS} para los hándicaps y over/unders. Va juntando.`,
     );
 
+  // 🧭 Capa de contexto: volver a probar los factores. Si falla, se quedan los pesos de ayer.
+  let context = prev.context;
+  try {
+    context = await learnContextWeights();
+    notes.push(...contextNotes(prev.context, context));
+  } catch (err) {
+    console.error("[parche] contexto", err);
+  }
+
   const patch: ModelPatch = {
     date: today,
     createdAt: new Date(now).toISOString(),
@@ -268,6 +285,7 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
     nhlEnabled: nhlReady ? prev.nhlEnabled : false,
     observeReady,
     observeOn: prev.observeOn ?? {},
+    context,
     notes,
   };
   const history = [patch, ...(await getPatchHistory()).filter((h) => h.date !== today)].slice(0, HISTORY);
@@ -276,6 +294,37 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
 }
 
 const pc = (w: number) => `${Math.round(w * 100)} %`;
+
+/** Nombre para las notas: "Serie A", "NBA", "Fútbol (general)". */
+function groupName(key: string) {
+  if (key === "soccer") return "Fútbol (general)";
+  if (key === "nba" || key === "nhl" || key === "nfl") return key.toUpperCase();
+  return ALL_LEAGUES.find((l) => l.espn === key)?.name ?? key;
+}
+
+/** Notas de la capa de contexto: qué factores entraron, cuáles salieron y, si no hay ninguno, por qué. */
+function contextNotes(prev: LearnedContext | undefined, cur: LearnedContext): string[] {
+  const out: string[] = [];
+  let active = 0;
+  for (const [key, weights] of Object.entries(cur)) {
+    for (const [f, w] of Object.entries(weights) as [FactorId, FactorWeight][]) {
+      if (w.source) continue; // heredado del fútbol general: ya sale en su nota
+      const was = prev?.[key]?.[f]?.w ?? 0;
+      if (w.w !== 0) active++;
+      if (w.w !== 0 && was === 0)
+        out.push(
+          `🧭 ${groupName(key)} · ${FACTOR_LABEL[f]}: entra con peso ${w.w} (bajó el Brier ${w.gain} por partido en ${w.nVal} partidos de comprobación).`,
+        );
+      else if (w.w === 0 && was !== 0) out.push(`🧭 ${groupName(key)} · ${FACTOR_LABEL[f]}: sale (ya no mejora el Brier con claridad). Queda como información.`);
+      else if (w.w !== 0 && Math.abs(w.w - was) >= 10) out.push(`🧭 ${groupName(key)} · ${FACTOR_LABEL[f]}: peso ${was} → ${w.w}.`);
+    }
+  }
+  if (!active)
+    out.push(
+      `🧭 Contexto: ningún factor mejoró el Brier con claridad en la prueba (se pide una mejora de ${T_MIN} errores estándar). Todos salen en la nota de cada partido como información, sin mover la probabilidad.`,
+    );
+  return out;
+}
 
 /** Mezcla del 1X2 que menos se hubiera equivocado, jalada hacia 50/50 si hay pocos partidos. */
 function bestWeight(rows: Row[]) {
