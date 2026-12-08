@@ -1,6 +1,7 @@
 import "server-only";
 import { cacheLife } from "next/cache";
 import { arr, obj, str } from "./espn";
+import { getStandings } from "../espn";
 
 // Ranking de defensas: cuánto PERMITE cada equipo por partido en cada rubro
 // (puntos, rebotes, yardas aéreas, tiros a gol…). Sale de las estadísticas
@@ -8,7 +9,7 @@ import { arr, obj, str } from "./espn";
 // 1º = la defensa que MENOS permite (la más difícil); el último = la que más permite.
 
 /** Rubro de la defensa que corresponde a cada mercado (ver MARKET_DEFS en markets.ts). */
-export type DefenseStat = "pts" | "reb" | "ast" | "threes" | "pra" | "passYds" | "rushYds" | "rec" | "recYds" | "tds" | "sog" | "nhlPts";
+export type DefenseStat = "pts" | "reb" | "ast" | "threes" | "pra" | "passYds" | "rushYds" | "rec" | "recYds" | "tds" | "sog" | "nhlPts" | "goals";
 
 /** Para cada rubro: { idEquipo: { rank, perGame } } y cuántos equipos hay. */
 export type DefenseRanks = { teams: number; stats: Partial<Record<DefenseStat, Record<string, { rank: number; perGame: number }>>> };
@@ -40,6 +41,7 @@ const RECIPES: Record<string, Partial<Record<DefenseStat, (v: (cat: string, name
 
 export async function getDefenseRanks(espnPath: string): Promise<DefenseRanks | null> {
   "use cache: remote";
+  if (espnPath.startsWith("soccer/")) return soccerRanks(espnPath);
   const sport = SPORT_OF[espnPath];
   const recipes = RECIPES[espnPath];
   if (!sport || !recipes) {
@@ -93,6 +95,21 @@ export async function getDefenseRanks(espnPath: string): Promise<DefenseRanks | 
     }
     cacheLife({ stale: 3600, revalidate: 6 * 3600, expire: 2 * 86400 });
     return out;
+  } catch (err) {
+    console.error(`[defensas] ${espnPath}:`, err);
+    cacheLife({ stale: 60, revalidate: 600, expire: 3600 });
+    return null;
+  }
+}
+
+/** Fútbol: goles recibidos por partido de la tabla de ESPN (1º = el que menos recibe). */
+async function soccerRanks(espnPath: string): Promise<DefenseRanks | null> {
+  try {
+    const table = await getStandings(espnPath);
+    const list = [...table.entries()].filter(([, t]) => t.gp > 0).map(([id, t]) => ({ id, x: t.pa / t.gp })).sort((a, b) => a.x - b.x);
+    if (list.length < 8) throw new Error(`solo ${list.length} equipos`);
+    cacheLife({ stale: 3600, revalidate: 6 * 3600, expire: 2 * 86400 });
+    return { teams: list.length, stats: { goals: Object.fromEntries(list.map((r, i) => [r.id, { rank: i + 1, perGame: Math.round(r.x * 10) / 10 }])) } };
   } catch (err) {
     console.error(`[defensas] ${espnPath}:`, err);
     cacheLife({ stale: 60, revalidate: 600, expire: 3600 });

@@ -13,7 +13,7 @@ import { LoadingTable, Private } from "../../../_components/private";
 import { PropCard } from "./prop-card";
 import { MarketTabs } from "./market-tabs";
 import { getDefenseRanks } from "@/lib/props/defense";
-import { bestProps, EDGE_MIN_SGP, MARKET_DEFS, marketRows, PROB_MIN_SGP, recommendSgp } from "@/lib/props/markets";
+import { bestProps, EDGE_MIN_SGP, marketDefsFor, marketRows, PROB_MIN_SGP, recommendSgp } from "@/lib/props/markets";
 
 // Página de props de un partido: /partido/nfl/401873087
 // NFL, NBA, NHL y fútbol.
@@ -69,12 +69,17 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
       <TeamColumn team={home} rival={away.abbr} isHome />
     </div>
   );
-  // Vista por mercado (NFL, NBA, NHL): pestañas, las 5 mejores y el SGP (lib/props/markets.ts).
-  const defs = MARKET_DEFS[liga];
+  // Vista por mercado: pestañas, las 5 mejores y el SGP (lib/props/markets.ts).
+  // En fútbol no hay momios gratis de props: tú escribes el de Playdoit en cada renglón
+  // y las 5 mejores y el SGP se recalculan en tu navegador.
+  const soccer = league.kind === "soccer";
+  const sgpLiga = soccer ? "soccer" : liga;
+  const defs = marketDefsFor(liga, league.kind);
   const markets = (defs ?? []).map((def) => ({ def, rows: marketRows(def, home, away, defense) }));
-  const sgp = defs ? recommendSgp(liga, markets.flatMap((m) => m.rows)) : null;
-  const sgpNote =
-    liga === "nhl"
+  const sgp = defs ? recommendSgp(sgpLiga, markets.flatMap((m) => m.rows)) : null;
+  const sgpNote = soccer
+    ? `Escribe tus momios de Playdoit en la columna Momio: en cuanto haya 2 o más piernas con edge ≥ +${EDGE_MIN_SGP} y ${PROB_MIN_SGP} % o más (mismo guion), aquí aparece el SGP.`
+    : liga === "nhl"
       ? "En la NHL no armamos SGP (así lo pide el plan)."
       : !withOdds
         ? "Sin momios de DraftKings todavía: el SGP aparece cuando salgan (casi siempre el día del partido)."
@@ -107,7 +112,15 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
       <Injuries data={data.injuries.filter((i) => i.status !== "Injured Reserve")} />
 
       {defs ? (
-        <MarketTabs markets={markets} best={bestProps(markets.flatMap((m) => m.rows))} sgp={sgp} sgpNote={sgpNote} playersView={playersView} />
+        <MarketTabs
+          liga={sgpLiga}
+          manualOdds={soccer}
+          markets={markets}
+          best={bestProps(markets.flatMap((m) => m.rows))}
+          sgp={sgp}
+          sgpNote={sgpNote}
+          playersView={playersView}
+        />
       ) : (
         playersView
       )}

@@ -55,6 +55,7 @@ Todo lo que cambió desde v0.3 (28 nov – 8 dic 2026).
    - Pestañas por mercado con línea, momio, proyección, %, edge, últimos 5 y defensa del rival.
    - Vista por jugador.
    - SGP recomendado con probabilidad combinada simulada (sin NHL).
+   - Fútbol también: pestañas de Goles, Corners, Tarjetas, Tiros, Tiros a puerta, Anota gol y Gol o asistencia. Como no hay momios gratis de props de fútbol, escribes el de tu casa en cada renglón y el edge, las 5 mejores y el SGP se recalculan al momento.
 4. **Capa de contexto:** descanso, back-to-back, viaje, motivación, racha, H2H y Europa entre semana. Cada factor solo mueve la probabilidad si una prueba con partidos pasados demuestra que mejora el Brier. Si no, sale como información en la nota 🧭 de cada partido.
 5. **Picks propios** en el Tracker, con una tabla de tus aciertos contra los del modelo, por deporte y mercado.
 6. **Parche diario más cuidadoso** (ver arriba).

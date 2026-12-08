@@ -10,9 +10,23 @@
 
 import type { DefenseRanks, DefenseStat } from "./defense";
 import type { TeamProps } from "./espn";
-import { defaultLine, overProbability, type Prop } from "./stats";
+import { defaultLine, overProbability, venueWeights, type Prop } from "./stats";
 
-export type MarketDef = { id: string; label: string; props: string[]; defense: DefenseStat; unit: string };
+export type MarketDef = {
+  id: string;
+  label: string;
+  /** Props de jugador (ids de lib/props/nfl.ts, nba.ts, nhl.ts, futbol.ts) */
+  props: string[];
+  /** Fútbol: props de equipo (un renglón por equipo) y del partido (un renglón, con la historia de los dos) */
+  team?: string[];
+  match?: string[];
+  /** Props que solo se apuestan al "Sí" (anota gol, recibe tarjeta) */
+  yesOnly?: string[];
+  /** Props de jugador que en la casa solo vienen como "X o más" (tiros en fútbol): solo Over */
+  overOnly?: boolean;
+  defense?: DefenseStat;
+  unit: string;
+};
 
 /** Pestañas por liga. `props` = ids de los props de jugador de lib/props/nfl.ts, nba.ts, nhl.ts. */
 export const MARKET_DEFS: Record<string, MarketDef[]> = {
@@ -35,7 +49,23 @@ export const MARKET_DEFS: Record<string, MarketDef[]> = {
     { id: "sog", label: "Tiros a gol", props: ["sog"], defense: "sog", unit: "tiros" },
     { id: "pts", label: "Puntos", props: ["pts"], defense: "nhlPts", unit: "goles" },
   ],
+  // Todas las ligas de fútbol. Sin momios gratis de props: tú escribes el de Playdoit
+  // y la app calcula el edge. La defensa rival = goles que recibe por partido (tabla de ESPN).
+  soccer: [
+    { id: "goles", label: "Goles", props: [], match: ["total", "btts", "h1total"], team: ["goals"], defense: "goals", unit: "goles recibidos" },
+    { id: "corners", label: "Corners", props: [], match: ["cornersTotal"], team: ["corners"], unit: "corners" },
+    { id: "tarjetas", label: "Tarjetas", props: ["card"], match: ["cardsTotal"], team: ["cards"], yesOnly: ["card"], unit: "tarjetas" },
+    { id: "tiros", label: "Tiros", props: ["shots"], team: ["shots"], overOnly: true, defense: "goals", unit: "goles recibidos" },
+    { id: "sot", label: "Tiros a puerta", props: ["sot"], team: ["sot"], overOnly: true, defense: "goals", unit: "goles recibidos" },
+    { id: "gol", label: "Anota gol", props: ["goal"], yesOnly: ["goal"], defense: "goals", unit: "goles recibidos" },
+    { id: "ga", label: "Gol o asistencia", props: ["ga"], yesOnly: ["ga"], defense: "goals", unit: "goles recibidos" },
+  ],
 };
+
+/** Las pestañas de una liga: las de fútbol son las mismas para todas. */
+export function marketDefsFor(liga: string, kind: string) {
+  return kind === "soccer" ? MARKET_DEFS.soccer : MARKET_DEFS[liga];
+}
 
 /** Ligas sin piernas en el SGP (el plan pide sin NHL). */
 const NO_SGP = new Set(["nhl"]);
@@ -53,6 +83,8 @@ export type MarketRow = {
   marketLabel: string;
   playerId: string;
   player: string;
+  /** Renglones de equipo o del partido: qué prop es ("Goles del equipo") */
+  sub?: string;
   team: string;
   teamId: string;
   home: boolean;
@@ -63,6 +95,8 @@ export type MarketRow = {
   side: "over" | "under";
   /** true = solo existe el "Sí" (TD anytime): se muestra "Sí" en vez de "Over 0.5" */
   yesOnly: boolean;
+  /** true = prop de sí/no (ambos anotan): se muestra "Sí" / "No" */
+  yesNo?: boolean;
   odds?: number;
   /** Proyección del modelo (promedio con más peso a lo reciente) */
   projection: number;
@@ -111,6 +145,34 @@ export function marketRows(def: MarketDef, home: TeamProps, away: TeamProps, ran
       const row = buildRow(def, prop, pl, team, rival, isHome, ranks);
       if (row) rows.push(row);
     }
+    // Fútbol: un renglón por equipo (goles, corners, tarjetas, tiros del equipo).
+    for (const id of def.team ?? []) {
+      const prop = team.teamProps.find((p) => p.id === id);
+      if (!prop) continue;
+      const row = buildRow(def, prop, { id: `team-${team.id}-${id}`, name: team.name, tag: "", games: 0, props: [] }, team, rival, isHome, ranks);
+      if (row) rows.push({ ...row, sub: prop.label });
+    }
+  }
+  // Fútbol: props del partido (goles totales, ambos anotan…) con la historia de los dos equipos intercalada.
+  for (const id of def.match ?? []) {
+    const h = home.teamProps.find((p) => p.id === id), a = away.teamProps.find((p) => p.id === id);
+    if (!h || !a) continue;
+    const games: Prop["games"] = [], mult: number[] = [];
+    const wh = venueWeights(h.games, true), wa = venueWeights(a.games, false);
+    for (let i = 0; i < Math.max(h.games.length, a.games.length); i++) {
+      if (h.games[i]) {
+        games.push(h.games[i]);
+        mult.push(wh[i]);
+      }
+      if (a.games[i]) {
+        games.push(a.games[i]);
+        mult.push(wa[i]);
+      }
+    }
+    const prop: Prop = { ...h, id: `match-${id}`, games };
+    const pl = { id: `match-${id}`, name: "Partido", tag: "", games: 0, props: [] };
+    const row = buildRow(def, prop, pl, { ...home, abbr: "" }, null, true, null, h.venue ? mult : undefined);
+    if (row) rows.push({ ...row, teamId: "match", sub: prop.label.replace(/ del partido$/, "") });
   }
   return rows.sort((a, b) => (b.edge ?? -999) - (a.edge ?? -999) || b.prob - a.prob);
 }
@@ -120,13 +182,16 @@ function buildRow(
   prop: Prop,
   pl: TeamProps["players"][number],
   team: TeamProps,
-  rival: TeamProps,
+  rival: TeamProps | null,
   isHome: boolean,
   ranks: DefenseRanks | null,
+  mult?: number[],
 ): MarketRow | null {
   const values = prop.games.map((g) => g.value); // del más reciente al más viejo
   if (values.length < 3) return null;
-  const pOver = (line: number) => overProbability(values, line, prop.kind, prop.minCv)!;
+  // Córners del equipo: los partidos en la misma condición (local/visita) pesan el doble.
+  const w = mult ?? (prop.venue ? venueWeights(prop.games, isHome) : undefined);
+  const pOver = (line: number) => overProbability(values, line, prop.kind, prop.minCv, w)!;
   const b = prop.book;
 
   // Opciones con momio: Over/Under principal (con margen quitado) y líneas alternas de Over.
@@ -137,7 +202,8 @@ function buildRow(
     opts.push({ line: b.line, side: "over", odds: b.over, fair: io / (io + iu) });
     opts.push({ line: b.line, side: "under", odds: b.under, fair: iu / (io + iu) });
   }
-  const yesOnly = def.id === "anyTD";
+  const yesOnly = def.id === "anyTD" || (def.yesOnly ?? []).some((id) => prop.id.endsWith(`-${id}`));
+  const yesNo = prop.kind === "yesno" && !yesOnly;
   if (b && (yesOnly || !opts.length)) {
     // Solo hay "Over" (TD anytime o milestones): el % con margen (más exigente).
     for (const a of b.alts) opts.push({ line: a.line, side: "over", odds: a.odds, fair: 1 / toDecimal(a.odds) });
@@ -156,17 +222,19 @@ function buildRow(
     pick = { line: best.line, side: best.side, odds: best.odds, prob: best.prob, edge: best.edge };
   } else {
     // Sin momio: línea de la casa si ya la puso, si no la del modelo; el lado más probable.
-    const line = b?.line ?? (yesOnly ? 0.5 : defaultLine(values));
+    // Tiros de un jugador de fútbol: solo "Over" (un defensa con "Under 0.5 tiros" al 99 % no sirve de nada).
+    const overOnly = def.overOnly && !pl.id.startsWith("team-") && !pl.id.startsWith("match-");
+    const line = b?.line ?? (yesOnly || prop.kind === "yesno" ? 0.5 : Math.max(overOnly ? 0.5 : -Infinity, defaultLine(values)));
     const po = pOver(line);
-    pick = po >= 0.5 || yesOnly ? { line, side: "over", prob: po } : { line, side: "under", prob: 1 - po };
+    pick = po >= 0.5 || yesOnly || overOnly ? { line, side: "over", prob: po } : { line, side: "under", prob: 1 - po };
   }
 
   const last = values.slice(0, 5);
   const hits = last.filter((v) => (pick.side === "over" ? v > pick.line : v < pick.line)).length;
-  const d = ranks?.stats[def.defense]?.[rival.id];
+  const d = def.defense && rival ? ranks?.stats[def.defense]?.[rival.id] : undefined;
   const injury = pl.injury;
   return {
-    key: `${def.id}-${prop.id}`,
+    key: `${def.id}-${pl.id}|${prop.id}`,
     market: def.id,
     marketLabel: def.label,
     playerId: pl.id,
@@ -179,6 +247,7 @@ function buildRow(
     line: pick.line,
     side: pick.side,
     yesOnly,
+    yesNo,
     odds: pick.odds,
     projection: Math.round(projection(values) * 10) / 10,
     prob: Math.round(pick.prob * 100),
@@ -223,6 +292,7 @@ export type Sgp = {
  */
 function overCorrelation(liga: string, a: MarketRow, b: MarketRow) {
   if (a.playerId === b.playerId) return 0.5;
+  if (liga === "soccer" && (a.teamId === "match" || b.teamId === "match")) return a.market === b.market ? 0.5 : 0.15;
   if (a.teamId !== b.teamId) return 0.08;
   if (liga === "nfl") {
     const pair = new Set([a.market, b.market]);
@@ -230,6 +300,13 @@ function overCorrelation(liga: string, a: MarketRow, b: MarketRow) {
     if (pair.has("anyTD")) return 0.25;
   }
   if (liga === "nba" && a.market === "pts" && b.market === "pts") return -0.05;
+  if (liga === "soccer") {
+    // El partido (goles totales, corners totales) sube junto con lo del mismo rubro de cada equipo.
+    if (a.market === b.market) return 0.4;
+    // Ataque del mismo equipo: tiros, tiros a puerta y goles van de la mano.
+    const attack = new Set(["goles", "tiros", "sot", "gol", "ga"]);
+    if (attack.has(a.market) && attack.has(b.market)) return 0.3;
+  }
   return 0.1;
 }
 
@@ -328,6 +405,8 @@ export function recommendSgp(liga: string, all: MarketRow[]): Sgp | null {
     for (const r of ok.filter((x) => x.side === side).sort((a, b) => b.edge! - a.edge!)) {
       if (legs.length >= MAX_LEGS) break;
       if (legs.some((l) => l.playerId === r.playerId)) continue;
+      // Fútbol: máximo 1 pierna del partido por rubro (Under 4.5 goles y Under 2.5 del 1er tiempo dicen casi lo mismo).
+      if (r.teamId === "match" && legs.some((l) => l.teamId === "match" && l.market === r.market)) continue;
       legs.push(r);
     }
     return legs;

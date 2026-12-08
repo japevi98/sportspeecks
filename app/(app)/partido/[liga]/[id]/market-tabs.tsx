@@ -1,16 +1,21 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import type { MarketDef, MarketRow, Sgp } from "@/lib/props/markets";
+import { useMemo, useState, type ReactNode } from "react";
+import { bestProps, recommendSgp, type MarketDef, type MarketRow, type Sgp } from "@/lib/props/markets";
+import { parseOdds } from "@/lib/odds";
 
 // Props por mercado (plan v0.5, punto 3): arriba las 5 mejores, luego el SGP,
 // luego una pestaña por mercado. El botón de arriba cambia a la vista por jugador
 // (las tarjetas de siempre, que llegan ya armadas en `playersView`).
+// Fútbol (manualOdds): no hay momios gratis de props, así que cada renglón tiene una
+// cajita para escribir el momio de tu casa; con eso se calcula el edge, las 5 mejores
+// y el SGP aquí mismo en el navegador (no se guarda nada).
 
 const fmtOdds = (o: number) => (o > 0 ? `+${o}` : `${o}`);
 
 function pickLabel(r: MarketRow) {
   if (r.yesOnly) return "Sí";
+  if (r.yesNo) return r.side === "over" ? "Sí" : "No";
   return `${r.side === "over" ? "Over" : "Under"} ${r.line}`;
 }
 
@@ -43,19 +48,34 @@ function Defense({ r }: { r: MarketRow }) {
 function Who({ r }: { r: MarketRow }) {
   return (
     <span>
-      <span className="font-semibold">{r.player}</span> <span className="text-[11px] text-muted">{r.team}</span>
+      <span className="font-semibold">{r.player}</span> <span className="text-[11px] text-muted">{r.sub ?? r.team}</span>
       {r.injury && <span className={`ml-1 text-[11px] ${r.out ? "text-danger" : "text-warn"}`}>⚠️ {r.injury}</span>}
     </span>
   );
 }
 
+const toAmerican = (dec: number) => (dec >= 2 ? Math.round((dec - 1) * 100) : Math.round(-100 / (dec - 1)));
+
+/** Le pone a un renglón el momio que escribiste: edge = % del modelo − % del momio (con margen: más exigente). */
+function withMyOdds(r: MarketRow, text: string | undefined): MarketRow {
+  const dec = text ? parseOdds(text) : null;
+  if (!dec) return r;
+  return { ...r, odds: toAmerican(dec), edge: Math.round((r.prob / 100 - 1 / dec) * 1000) / 10 };
+}
+
 export function MarketTabs({
-  markets,
-  best,
-  sgp,
+  liga,
+  manualOdds = false,
+  markets: baseMarkets,
+  best: baseBest,
+  sgp: baseSgp,
   sgpNote,
   playersView,
 }: {
+  /** Para las correlaciones del SGP ("soccer" en todas las ligas de fútbol) */
+  liga: string;
+  /** Fútbol: tú escribes los momios */
+  manualOdds?: boolean;
   markets: { def: MarketDef; rows: MarketRow[] }[];
   best: MarketRow[];
   sgp: Sgp | null;
@@ -64,7 +84,25 @@ export function MarketTabs({
   playersView: ReactNode;
 }) {
   const [view, setView] = useState<"mercado" | "jugador">("mercado");
-  const [tab, setTab] = useState(markets[0]?.def.id ?? "");
+  const [tab, setTab] = useState(baseMarkets[0]?.def.id ?? "");
+  const [myOdds, setMyOdds] = useState<Record<string, string>>({});
+
+  // Con momios escritos a mano: se recalculan edge, las 5 mejores y el SGP.
+  const { markets, best, sgp, byProb } = useMemo(() => {
+    if (!manualOdds) return { markets: baseMarkets, best: baseBest, sgp: baseSgp, byProb: false };
+    const markets = baseMarkets.map((m) => ({
+      def: m.def,
+      rows: m.rows.map((r) => withMyOdds(r, myOdds[r.key])).sort((a, b) => (b.edge ?? -999) - (a.edge ?? -999) || b.prob - a.prob),
+    }));
+    const all = markets.flatMap((m) => m.rows);
+    const withEdge = bestProps(all);
+    // Sin ningún momio todavía: los 5 más probables (con la línea del modelo y "vale si" entre -250 y +250), para que sepas cuáles buscar.
+    const fallback = all
+      .filter((r) => !r.out && r.games >= 5 && r.prob >= 60 && r.valeSi !== undefined && Math.abs(r.valeSi) <= 250)
+      .sort((a, b) => b.prob - a.prob).slice(0, 5);
+    return { markets, best: withEdge.length ? withEdge : fallback, sgp: recommendSgp(liga, all), byProb: !withEdge.length };
+  }, [manualOdds, baseMarkets, baseBest, baseSgp, myOdds, liga]);
+  const setOdds = (key: string, text: string) => setMyOdds((o) => ({ ...o, [key]: text }));
   const current = markets.find((m) => m.def.id === tab) ?? markets[0];
 
   return (
@@ -91,7 +129,7 @@ export function MarketTabs({
         playersView
       ) : (
         <>
-          <Best rows={best} />
+          <Best rows={best} byProb={byProb} manualOdds={manualOdds} />
           <SgpBox sgp={sgp} note={sgpNote} />
 
           <section>
@@ -107,7 +145,7 @@ export function MarketTabs({
                 </button>
               ))}
             </div>
-            {current && <MarketTable rows={current.rows} />}
+            {current && <MarketTable rows={current.rows} manualOdds={manualOdds} myOdds={myOdds} setOdds={setOdds} />}
           </section>
         </>
       )}
@@ -115,12 +153,22 @@ export function MarketTabs({
   );
 }
 
-function Best({ rows }: { rows: MarketRow[] }) {
+function Best({ rows, byProb, manualOdds }: { rows: MarketRow[]; byProb: boolean; manualOdds: boolean }) {
   return (
     <section className="rounded-2xl border border-brand/40 bg-brand/5 p-3">
       <h2 className="mb-2 text-sm font-bold text-brand">⭐ Mejores props del partido</h2>
+      {manualOdds && byProb && rows.length > 0 && (
+        <p className="mb-2 text-xs text-muted">
+          Sin momios todavía: estos son los 5 más probables con la línea del modelo. Escribe el momio de tu casa en las pestañas de abajo y aquí salen
+          los 5 con más edge. &quot;Vale si&quot; = el momio mínimo para que convenga.
+        </p>
+      )}
       {rows.length === 0 ? (
-        <p className="text-xs text-muted">Todavía no hay momios de DraftKings para este partido (salen casi siempre el día del juego). Mientras, revisa las proyecciones en las pestañas.</p>
+        <p className="text-xs text-muted">
+          {manualOdds
+            ? "Ningún prop llega a 60 % con la línea del modelo. Escribe tus momios en las pestañas para ver el edge."
+            : "Todavía no hay momios de DraftKings para este partido (salen casi siempre el día del juego). Mientras, revisa las proyecciones en las pestañas."}
+        </p>
       ) : (
         <ol className="space-y-1.5">
           {rows.map((r, i) => (
@@ -181,7 +229,26 @@ function SgpBox({ sgp, note }: { sgp: Sgp | null; note: string }) {
   );
 }
 
-function MarketTable({ rows }: { rows: MarketRow[] }) {
+function OddsCell({ r, manualOdds, myOdds, setOdds }: { r: MarketRow } & OddsProps) {
+  if (!manualOdds) return <>{r.odds !== undefined ? fmtOdds(r.odds) : "—"}</>;
+  const text = myOdds[r.key] ?? "";
+  const bad = text.trim() !== "" && !parseOdds(text);
+  return (
+    <input
+      value={text}
+      onChange={(e) => setOdds(r.key, e.target.value)}
+      inputMode="decimal"
+      placeholder={r.valeSi !== undefined ? fmtOdds(r.valeSi) : "momio"}
+      title={r.valeSi !== undefined ? `Vale si te pagan ${fmtOdds(r.valeSi)} o mejor` : "Escribe el momio de tu casa"}
+      aria-label={`Momio de ${r.player} ${pickLabel(r)}`}
+      className={`w-16 rounded-md border bg-card2 px-1.5 py-0.5 text-right text-xs tabular-nums outline-none focus:border-brand ${bad ? "border-danger" : "border-line"}`}
+    />
+  );
+}
+
+type OddsProps = { manualOdds: boolean; myOdds: Record<string, string>; setOdds: (key: string, text: string) => void };
+
+function MarketTable({ rows, ...odds }: { rows: MarketRow[] } & OddsProps) {
   if (!rows.length) return <p className="text-xs text-muted">No hay jugadores con este mercado.</p>;
   return (
     <>
@@ -207,7 +274,9 @@ function MarketTable({ rows }: { rows: MarketRow[] }) {
                   <Who r={r} />
                 </td>
                 <td className="px-2 py-1.5 font-semibold whitespace-nowrap">{pickLabel(r)}</td>
-                <td className="px-2 py-1.5 text-right tabular-nums">{r.odds !== undefined ? fmtOdds(r.odds) : "—"}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">
+                  <OddsCell r={r} {...odds} />
+                </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{r.projection}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{r.prob}%</td>
                 <td className={`px-2 py-1.5 text-right font-semibold tabular-nums ${edgeTone(r.edge)}`}>{fmtEdge(r.edge)}</td>
@@ -233,7 +302,7 @@ function MarketTable({ rows }: { rows: MarketRow[] }) {
             </div>
             <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
               <span>
-                <b className="text-text">{pickLabel(r)}</b> {r.odds !== undefined && fmtOdds(r.odds)}
+                <b className="text-text">{pickLabel(r)}</b> {odds.manualOdds ? <OddsCell r={r} {...odds} /> : r.odds !== undefined && fmtOdds(r.odds)}
               </span>
               <span>proy. {r.projection}</span>
               <span>{r.prob}%</span>
