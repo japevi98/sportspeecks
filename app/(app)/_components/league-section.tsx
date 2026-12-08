@@ -6,6 +6,7 @@ import { getSavedPredictions, recordLeague } from "@/lib/tracker";
 import { LiveGroup, ResultsGroup } from "./live-results";
 import { Empty, PicksGroup } from "./picks-table";
 import { LeagueName } from "./league-logo";
+import { UpdatedAt } from "./updated-at";
 
 // Descarga (o toma de la caché) los datos de una liga y dibuja sus tablas.
 export async function LeagueSection({
@@ -44,6 +45,7 @@ export async function LeagueSection({
   // Liga en modo observación y equipos sin ClubElo (para corregir sus nombres a mano en lib/clubelo.ts)
   const notes = (
     <>
+      {showResults && <UpdatedAt iso={data.updatedAt} note="se refrescan solos cada ~10 min; el marcador en vivo es al momento" />}
       {data.observe && (
         <p className="mb-2 rounded-lg bg-white/[0.04] px-3 py-2 text-xs text-muted">
           👀 <b className="text-text">En observación:</b> esta liga guarda y califica sus predicciones, pero todavía no

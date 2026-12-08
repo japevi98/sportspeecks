@@ -12,6 +12,7 @@ import { ParlayBox } from "./daily-parlay";
 import { LiveCard } from "./live-results";
 import { Empty, PicksGroup } from "./picks-table";
 import { LeagueLogo } from "./league-logo";
+import { UpdatedAt } from "./updated-at";
 
 // Inicio: la mejor derecha del día, el parlay del día, lo que está en vivo, las
 // notas del parche diario del modelo y los partidos de hoy.
@@ -41,8 +42,12 @@ export async function HomeContent() {
     await Promise.all(perLeague.map(async ({ league, data }) => (data ? (await getLiveMatches(league, data)).map((m) => ({ league, m })) : [])))
   ).flat();
 
+  // La liga con los datos más viejos manda: así la hora nunca promete más de lo que hay.
+  const oldest = datas.map((d) => d.updatedAt).sort()[0];
+
   return (
     <>
+      {oldest && <UpdatedAt iso={oldest} />}
       <div className="mb-6 grid gap-4 lg:grid-cols-2">
         <BestStraight items={items} />
         <HomeParlay items={items} patch={patch} />
