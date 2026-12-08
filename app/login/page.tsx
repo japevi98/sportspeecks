@@ -20,7 +20,7 @@ export default function LoginPage() {
         </div>
         <LoginForm />
         <p className="mt-6 text-center text-xs text-muted">
-          v0.3 · Acceso privado
+          v0.5 · Acceso privado
         </p>
       </div>
     </main>

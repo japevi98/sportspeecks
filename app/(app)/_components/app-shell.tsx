@@ -31,7 +31,7 @@ export function AppShell({ userMenu, logos, children }: { userMenu: ReactNode; l
             Sports <span className="text-brand">Peecks</span>
           </span>
           <span className="hidden rounded-md bg-card2 px-1.5 py-0.5 text-[10px] font-semibold text-muted sm:inline">
-            v0.3
+            v0.5
           </span>
         </div>
         {userMenu}
