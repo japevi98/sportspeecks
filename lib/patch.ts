@@ -17,9 +17,12 @@ import { learnContextWeights, type LearnedContext } from "./context-data";
 //     se estaba quedando corto: sube esos % unos puntos (o los baja si se pasaba).
 //  3) Over/Under → lo mismo que el hándicap, por separado.
 //
-// Para no volverse loco con pocos partidos: necesita un mínimo (30 para el 1X2,
-// 20 para hándicaps y totales), jala hacia "sin cambio" cuando hay pocos datos,
-// y nunca mueve más de 6 puntos ni sale del 30–70 % de mezcla.
+// Para no volverse loco con pocos partidos (plan v0.5, punto 6):
+//  - el ajuste se encoge con ajuste × n/(n+60): con 60 partidos solo cuenta la mitad;
+//  - hándicaps y over/unders se mueven máximo ±1 punto por día (y ±6 en total);
+//  - una liga con menos de 30 partidos usa el ajuste de todo su deporte
+//    (por ejemplo, la Ligue 1 con 20 partidos usa el de todo el fútbol);
+//  - la mezcla del 1X2 nunca sale del 30–70 %.
 //
 // 4) 🧭 Capa de contexto (plan v0.5): vuelve a probar con partidos pasados cada
 //    factor (descanso, back-to-back, racha, motivación…) y decide su peso. Si
@@ -38,7 +41,13 @@ export type LeaguePatch = {
   total: number;
   /** Con cuántos partidos se calculó cada cosa */
   n: { x12: number; spread: number; total: number };
+  /** De dónde salió cada ajuste: la propia liga o todo el deporte (si la liga tenía < 30) */
+  from?: { x12: Source; spread: Source; total: Source };
+  /** Ajuste "sin tope" de hándicaps y O/U (ya con × n/(n+60)), antes del límite de ±1 por día */
+  target?: { spread: number; total: number };
 };
+
+type Source = "liga" | "deporte";
 
 export type ModelPatch = {
   /** Día del parche (hora de Mérida), "2026-12-01" */
@@ -62,9 +71,13 @@ const DEFAULT_LEAGUE: LeaguePatch = { weight: 0.5, spread: 0, total: 0, n: { x12
 const DEFAULT_PATCH: ModelPatch = { date: "", createdAt: "", leagues: {}, nhlReady: false, nhlEnabled: false, notes: [] };
 
 const WINDOW_DAYS = 45;
-const MIN_X12 = 30;
-const MIN_LEGS = 20;
+/** Partidos mínimos para que una liga use sus propios datos (si no, usa los de su deporte). */
+const MIN_N = 30;
 const MAX_SHIFT = 6;
+/** Lo más que se mueve un ajuste de hándicap u O/U en un día (puntos). */
+const MAX_DAILY = 1;
+/** Encogimiento: ajuste × n/(n+SHRINK). */
+const SHRINK = 60;
 const HISTORY = 14;
 /** Para salir del modo observación: partidos con SPA calificado y diferencia máxima (puntos). */
 const OBSERVE_MIN = 30;
@@ -191,38 +204,60 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
   const leagues: Record<string, LeaguePatch> = {};
   const notes: string[] = [];
 
+  // Lo de todo el deporte (para las ligas con menos de 30 partidos).
+  const sportOf = (id: unknown) => SPORTS.find((sp) => sp.leagues.some((l) => l.id === id))?.id;
+  const bySport = new Map<string, { x12: ReturnType<typeof bestWeight>; spread: ReturnType<typeof shiftFor>; total: ReturnType<typeof shiftFor> }>();
+  for (const sport of SPORTS) {
+    const x12 = (x12Rows as Row[]).filter((r) => sportOf(r.league_id) === sport.id);
+    const legs = (legRows as Row[]).filter((r) => sportOf(r.league_id) === sport.id);
+    bySport.set(sport.id, {
+      x12: bestWeight(x12),
+      spread: shiftFor(legs.filter((r) => r.kind === "spread")),
+      total: shiftFor(legs.filter((r) => r.kind === "total")),
+    });
+  }
+
   for (const league of ALL_LEAGUES) {
     const old = leaguePatch(prev, league.id);
+    const sp = bySport.get(sportOf(league.id) ?? "");
     const x12 = (x12Rows as Row[]).filter((r) => r.league_id === league.id);
     const legs = (legRows as Row[]).filter((r) => r.league_id === league.id);
-    const weight = bestWeight(x12);
-    const spread = shiftFor(legs.filter((r) => r.kind === "spread"));
-    const total = shiftFor(legs.filter((r) => r.kind === "total"));
+    // Liga con 30+ partidos: sus datos. Si no: los de todo su deporte.
+    const pick = <T extends { n: number }>(own: T, sport: T | undefined): [T, Source] =>
+      own.n >= MIN_N || !sport ? [own, "liga"] : [sport, "deporte"];
+    const [weight, fromX12] = pick(bestWeight(x12), sp?.x12);
+    const [spread, fromSpread] = pick(shiftFor(legs.filter((r) => r.kind === "spread")), sp?.spread);
+    const [total, fromTotal] = pick(shiftFor(legs.filter((r) => r.kind === "total")), sp?.total);
+    // Máximo ±1 punto por día hacia el ajuste "sin tope".
+    const step = (target: number, was: number) => was + Math.max(-MAX_DAILY, Math.min(MAX_DAILY, target - was));
     const lp: LeaguePatch = {
       weight: weight.w,
-      spread: spread.shift,
-      total: total.shift,
-      n: { x12: x12.length, spread: spread.n, total: total.n },
+      spread: step(spread.shift, old.spread),
+      total: step(total.shift, old.total),
+      n: { x12: weight.n, spread: spread.n, total: total.n },
+      from: { x12: fromX12, spread: fromSpread, total: fromTotal },
+      target: { spread: spread.shift, total: total.shift },
     };
     leagues[league.id] = lp;
 
     const name = league.name;
+    const src = (f: Source) => (f === "deporte" ? `, de todo el deporte porque la liga tiene menos de ${MIN_N}` : "");
     if (Math.abs(lp.weight - old.weight) >= 0.025) {
       const who = lp.weight < old.weight ? "Pinnacle se equivocó menos" : "nuestro modelo se equivocó menos";
       notes.push(
-        `${name} · 1X2: mezcla ${pc(old.weight)} → ${pc(lp.weight)} modelo / ${pc(1 - lp.weight)} Pinnacle (en los últimos ${x12.length} partidos ${who}).`,
+        `${name} · 1X2: mezcla ${pc(old.weight)} → ${pc(lp.weight)} modelo / ${pc(1 - lp.weight)} Pinnacle (n = ${weight.n}${src(fromX12)}; la mejor mezcla sin encoger era ${pc(weight.raw)}; ${who}).`,
       );
     }
-    for (const [label, s, o] of [
-      ["Hándicaps", spread, old.spread],
-      ["Over/Under", total, old.total],
+    for (const [label, s, o, cur, from] of [
+      ["Hándicaps", spread, old.spread, lp.spread, fromSpread],
+      ["Over/Under", total, old.total, lp.total, fromTotal],
     ] as const) {
-      if (Math.abs(s.shift - o) >= 1) {
-        const dir = s.real > s.pred ? "se quedaba corto" : "se pasaba de confiado";
-        notes.push(
-          `${name} · ${label}: el modelo ${dir} (decía ${Math.round(s.pred)} % y se ganó ${Math.round(s.real)} % en ${s.n}) → ${s.shift > 0 ? "+" : ""}${s.shift} pts.`,
-        );
-      }
+      if (s.n < MIN_N || (cur === o && Math.abs(s.shift - cur) < 0.5)) continue;
+      const dir = s.real > s.pred ? "se quedaba corto" : "se pasaba de confiado";
+      const capped = cur !== s.shift ? ` Hoy se mueve ${signed(cur - o)} (tope ±${MAX_DAILY} por día): queda en ${signed(cur)}.` : ` Queda en ${signed(cur)}.`;
+      notes.push(
+        `${name} · ${label}: el modelo ${dir} (decía ${Math.round(s.pred)} % y se ganó ${Math.round(s.real)} %; n = ${s.n}${src(from)}). Ajuste sin tope: ${signed(s.shift)} pts (= ${signed(s.diff)} × ${s.n}/(${s.n}+${SHRINK})).${capped}`,
+      );
     }
   }
 
@@ -263,9 +298,9 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
     notes.unshift(`${sport.emoji} ${sport.name}, últimas 24 h: ${parts.join(" · ")}. El Elo de esos equipos ya se actualizó.`);
   }
 
-  if (!notes.some((n) => n.includes("mezcla") || n.includes("pts.")))
+  if (!notes.some((n) => n.includes("mezcla") || n.includes("Ajuste sin tope")))
     notes.push(
-      `Sin ajustes hoy: el modelo necesita al menos ${MIN_X12} partidos por liga para mover la mezcla del 1X2 y ${MIN_LEGS} para los hándicaps y over/unders. Va juntando.`,
+      `Sin ajustes hoy: hacen falta al menos ${MIN_N} partidos calificados (de la liga o de todo su deporte) para mover la mezcla del 1X2, los hándicaps o los over/unders. Va juntando.`,
     );
 
   // 🧭 Capa de contexto: volver a probar los factores. Si falla, se quedan los pesos de ayer.
@@ -294,6 +329,7 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
 }
 
 const pc = (w: number) => `${Math.round(w * 100)} %`;
+const signed = (x: number) => `${x > 0 ? "+" : ""}${Math.round(x * 10) / 10}`;
 
 /** Nombre para las notas: "Serie A", "NBA", "Fútbol (general)". */
 function groupName(key: string) {
@@ -328,7 +364,8 @@ function contextNotes(prev: LearnedContext | undefined, cur: LearnedContext): st
 
 /** Mezcla del 1X2 que menos se hubiera equivocado, jalada hacia 50/50 si hay pocos partidos. */
 function bestWeight(rows: Row[]) {
-  if (rows.length < MIN_X12) return { w: 0.5 };
+  const n = rows.length;
+  if (n < MIN_N) return { w: 0.5, raw: 0.5, n };
   let best = 0.5, bestErr = Infinity;
   for (let w = 0.3; w <= 0.7001; w += 0.05) {
     let err = 0;
@@ -342,20 +379,22 @@ function bestWeight(rows: Row[]) {
     }
     if (err < bestErr) [best, bestErr] = [w, err];
   }
-  const shrunk = 0.5 + (best - 0.5) * (rows.length / (rows.length + 100));
-  return { w: Math.round(shrunk * 20) / 20 };
+  // Se encoge hacia 50/50 igual que lo demás: × n/(n+60).
+  const shrunk = 0.5 + (best - 0.5) * (n / (n + SHRINK));
+  return { w: Math.round(shrunk * 20) / 20, raw: best, n };
 }
 
 /** Cuántos puntos se estaba quedando corto (o pasando) el modelo en un tipo de apuesta. */
 function shiftFor(rows: Row[]) {
   const n = rows.length;
-  if (n === 0) return { shift: 0, n, pred: 0, real: 0 };
+  if (n === 0) return { shift: 0, n, pred: 0, real: 0, diff: 0 };
   const pred = rows.reduce((a, r) => a + num(r.p), 0) / n;
   const real = (rows.filter((r) => r.res === "win").length / n) * 100;
-  if (n < MIN_LEGS) return { shift: 0, n, pred, real };
-  const raw = (real - pred) * (n / (n + 60));
+  const diff = real - pred;
+  if (n < MIN_N) return { shift: 0, n, pred, real, diff };
+  const raw = diff * (n / (n + SHRINK));
   const shift = Math.max(-MAX_SHIFT, Math.min(MAX_SHIFT, Math.round(raw * 2) / 2));
-  return { shift, n, pred, real };
+  return { shift, n, pred, real, diff };
 }
 
 export function leagueLabel(id: string) {

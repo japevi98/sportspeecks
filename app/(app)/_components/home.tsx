@@ -225,7 +225,8 @@ async function PatchNotes({ patch }: { patch: ModelPatch }) {
               const parts = [`${Math.round(p.weight * 100)}/${Math.round((1 - p.weight) * 100)}`];
               if (p.spread) parts.push(`hándicap ${p.spread > 0 ? "+" : ""}${p.spread}`);
               if (p.total) parts.push(`O/U ${p.total > 0 ? "+" : ""}${p.total}`);
-              return `${l.name} ${parts.join(", ")}`;
+              const shared = p.from && Object.values(p.from).includes("deporte") ? " (con datos de todo su deporte)" : "";
+              return `${l.name} ${parts.join(", ")}${shared}`;
             })
             .join(" · ")}
         </div>
