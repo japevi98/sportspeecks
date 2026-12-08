@@ -5,9 +5,11 @@ import { cacheLife } from "next/cache";
 // que salen junto al nombre en la tabla de picks). SOLO se muestra: no entra al modelo.
 //
 // De dónde sale (endpoints públicos de ESPN, gratis):
-// - Ligas (Premier, NBA, NFL…): el calendario del equipo en ESA liga.
-// - Champions / Europa / Conference: el calendario de TODAS las competencias del equipo
-//   ("soccer/all"), quitando los amistosos. Así se ve cómo viene de verdad.
+// - NBA, NHL, NFL: el calendario del equipo en su liga.
+// - Fútbol (todas las ligas, decidido con Arturo el 8 dic 2026): el calendario de TODAS
+//   las competencias oficiales del equipo ("soccer/all"), quitando los amistosos. Así se
+//   ve cómo llega de verdad (cansancio, Champions a media semana…). Si ESPN no da
+//   suficientes partidos ahí (pasa con la MLS fuera de temporada), se completa con los de la liga.
 
 const BASE = "https://site.api.espn.com/apis/site/v2/sports";
 const TIMEOUT_MS = 10_000;
@@ -27,6 +29,8 @@ export type FormGame = {
   home: boolean;
   /** Solo NHL: se fue a tiempo extra ("OT") o shootout ("SO") */
   extra?: string;
+  /** Solo fútbol: competencia, p. ej. "Premier League", "UEFA Champions League", "Carabao Cup" */
+  comp?: string;
 };
 
 type Obj = Record<string, unknown>;
@@ -43,29 +47,22 @@ async function getJson(url: string): Promise<Obj> {
 /** En el calendario el marcador a veces es un número y a veces un objeto { value }. */
 const scoreOf = (c: Obj) => Number(typeof c.score === "object" ? obj(c.score).value : c.score);
 
-/** Las copas europeas usan todos los partidos oficiales del equipo; las ligas, solo los suyos. */
-function sourcePath(espnPath: string) {
-  return espnPath.startsWith("soccer/uefa.") ? "soccer/all" : espnPath;
-}
+type Found = FormGame & { id: string };
 
-/** Últimos 5 partidos terminados de un equipo, el más viejo primero (el más reciente queda a la derecha). */
-async function teamForm(espnPath: string, teamId: string): Promise<FormGame[]> {
-  "use cache: remote";
-  cacheLife({ stale: 1800, revalidate: 3 * 3600, expire: 86400 });
-  const src = sourcePath(espnPath);
-  const leagueSlug = espnPath.split("/")[1];
-  const data = await getJson(`${BASE}/${src}/teams/${teamId}/schedule`);
+/** Lee los partidos terminados de un calendario de ESPN. `all` = calendario de todas las competencias. */
+function parseSchedule(data: Obj, espnPath: string, teamId: string, all: boolean): Found[] {
   const nhl = espnPath === "hockey/nhl";
-
-  const games: FormGame[] = [];
+  const soccer = espnPath.startsWith("soccer/");
+  const leagueSlug = espnPath.split("/")[1];
+  const games: Found[] = [];
   for (const raw of arr(data.events)) {
     const e = obj(raw);
     if (Number(obj(e.seasonType).type) === 1) continue; // pretemporada
     const lg = obj(e.league);
     const slug = str(lg.slug);
-    if (src === "soccer/all") {
+    if (all) {
       if (/friendly/i.test(slug) || /friendly/i.test(str(lg.name))) continue; // amistosos fuera
-    } else if (slug && espnPath.startsWith("soccer/") && slug !== leagueSlug) continue; // solo esta liga
+    } else if (slug && soccer && slug !== leagueSlug) continue; // solo esta liga
     const c = obj(arr(e.competitions)[0]);
     const type = obj(obj(c.status).type);
     if (str(type.state) !== "post") continue;
@@ -78,21 +75,46 @@ async function teamForm(espnPath: string, teamId: string): Promise<FormGame[]> {
     const a = scoreOf(me), b = scoreOf(opp);
     if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
 
-    const extra = nhl ? (/\bSO\b/.test(detail) ? "SO" : /\bOT\b/.test(detail) ? "OT" : undefined) : undefined;
+    const extra = nhl ? (/SO/.test(detail) ? "SO" : /OT/.test(detail) ? "OT" : undefined) : undefined;
     let r: FormResult = a > b ? "W" : a < b ? "L" : "D";
     // NHL: perder en tiempo extra o shootout cuenta como gris (te llevas 1 punto).
     if (nhl && r === "L" && extra) r = "D";
     const t = obj(opp.team);
     games.push({
+      id: str(e.id),
       r,
       opp: str(t.shortDisplayName) || str(t.displayName) || str(t.abbreviation),
       score: `${a}-${b}`,
       date: str(e.date),
       home: me.homeAway === "home",
       extra,
+      comp: soccer ? str(lg.abbreviation) || str(lg.name) || undefined : undefined,
     });
   }
-  return games.sort((x, y) => x.date.localeCompare(y.date)).slice(-LAST_N);
+  return games;
+}
+
+/** Últimos 5 partidos terminados de un equipo, el más viejo primero (el más reciente queda a la derecha). */
+async function teamForm(espnPath: string, teamId: string): Promise<FormGame[]> {
+  "use cache: remote";
+  cacheLife({ stale: 1800, revalidate: 3 * 3600, expire: 86400 });
+  const found = new Map<string, Found>();
+  if (espnPath.startsWith("soccer/")) {
+    const all = await getJson(`${BASE}/soccer/all/teams/${teamId}/schedule`).catch(() => ({}));
+    for (const g of parseSchedule(all, espnPath, teamId, true)) found.set(g.id, g);
+  }
+  // NBA/NHL/NFL siempre; fútbol solo si "todas las competencias" no alcanzó para 5.
+  if (found.size < LAST_N) {
+    const own = await getJson(`${BASE}/${espnPath}/teams/${teamId}/schedule`).catch((err) => {
+      if (found.size) return {}; // ya tenemos algunos: mostramos esos
+      throw err;
+    });
+    for (const g of parseSchedule(own, espnPath, teamId, false)) if (!found.has(g.id)) found.set(g.id, g);
+  }
+  return [...found.values()]
+    .sort((x, y) => x.date.localeCompare(y.date))
+    .slice(-LAST_N)
+    .map((g) => ({ r: g.r, opp: g.opp, score: g.score, date: g.date, home: g.home, extra: g.extra, comp: g.comp }));
 }
 
 /**

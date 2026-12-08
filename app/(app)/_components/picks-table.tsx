@@ -261,7 +261,7 @@ const formDate = new Intl.DateTimeFormat("es-MX", { timeZone: TIME_ZONE, day: "n
 
 /**
  * Forma: últimos 5 partidos en circulitos de 8 px, el más reciente a la derecha.
- * Al pasar el mouse (o tocarlo en el celular) sale rival, marcador y fecha.
+ * Al pasar el mouse (o tocarlo en el celular) sale rival, marcador, fecha y (en fútbol) competencia.
  * Es puro CSS (botón con foco), sin JavaScript.
  */
 function Form({ games }: { games?: FormGame[] }) {
@@ -271,7 +271,7 @@ function Form({ games }: { games?: FormGame[] }) {
       {games.map((g, i) => {
         const d = FORM_DOT[g.r];
         const lost = g.r === "D" && g.extra ? ` (perdió en ${g.extra})` : "";
-        const text = `${d.word}${lost} ${g.score} ${g.home ? "vs" : "en"} ${g.opp} · ${formDate.format(Date.parse(g.date))}`;
+        const text = `${d.word}${lost} ${g.score} ${g.home ? "vs" : "en"} ${g.opp} · ${formDate.format(Date.parse(g.date))}${g.comp ? ` · ${g.comp}` : ""}`;
         return (
           <button key={i} type="button" className="group relative flex h-3.5 w-2.5 items-center justify-center" aria-label={text}>
             <span className={`block h-2 w-2 rounded-full ${d.bg}`} />
