@@ -11,6 +11,9 @@ import { PROPS_LEAGUES } from "@/lib/props/stats";
 import { PageHeader } from "../../../_components/page-header";
 import { LoadingTable, Private } from "../../../_components/private";
 import { PropCard } from "./prop-card";
+import { MarketTabs } from "./market-tabs";
+import { getDefenseRanks } from "@/lib/props/defense";
+import { bestProps, EDGE_MIN_SGP, MARKET_DEFS, marketRows, PROB_MIN_SGP, recommendSgp } from "@/lib/props/markets";
 
 // Página de props de un partido: /partido/nfl/401873087
 // NFL, NBA, NHL y fútbol.
@@ -52,12 +55,30 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
   const league = getLeague(liga);
   if (!league || !PROPS_LEAGUES.includes(liga) || !/^\d+$/.test(id) || id === "0") notFound();
 
-  const [data, book] = await Promise.all([getMatchProps(liga, id), getBookProps(league.espn, id)]);
+  const [data, book, defense] = await Promise.all([getMatchProps(liga, id), getBookProps(league.espn, id), getDefenseRanks(league.espn)]);
   if (!data.ok) {
     return <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted">⚠️ {data.error}</p>;
   }
   const home = withBook(data.home, book), away = withBook(data.away, book);
   const withOdds = Object.keys(book).length > 0;
+
+  // Vista por jugador: las tarjetas de siempre.
+  const playersView = (
+    <div className="grid gap-8 lg:grid-cols-2">
+      <TeamColumn team={away} rival={home.abbr} isHome={false} />
+      <TeamColumn team={home} rival={away.abbr} isHome />
+    </div>
+  );
+  // Vista por mercado (NFL, NBA, NHL): pestañas, las 5 mejores y el SGP (lib/props/markets.ts).
+  const defs = MARKET_DEFS[liga];
+  const markets = (defs ?? []).map((def) => ({ def, rows: marketRows(def, home, away, defense) }));
+  const sgp = defs ? recommendSgp(liga, markets.flatMap((m) => m.rows)) : null;
+  const sgpNote =
+    liga === "nhl"
+      ? "En la NHL no armamos SGP (así lo pide el plan)."
+      : !withOdds
+        ? "Sin momios de DraftKings todavía: el SGP aparece cuando salgan (casi siempre el día del partido)."
+        : `No hay al menos 2 piernas con edge ≥ +${EDGE_MIN_SGP} y ${PROB_MIN_SGP} % o más que vayan con el mismo guion. Mejor no forzarlo.`;
 
   return (
     <>
@@ -85,10 +106,11 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
 
       <Injuries data={data.injuries.filter((i) => i.status !== "Injured Reserve")} />
 
-      <div className="grid gap-8 lg:grid-cols-2">
-        <TeamColumn team={away} rival={home.abbr} isHome={false} />
-        <TeamColumn team={home} rival={away.abbr} isHome />
-      </div>
+      {defs ? (
+        <MarketTabs markets={markets} best={bestProps(markets.flatMap((m) => m.rows))} sgp={sgp} sgpNote={sgpNote} playersView={playersView} />
+      ) : (
+        playersView
+      )}
     </>
   );
 }
