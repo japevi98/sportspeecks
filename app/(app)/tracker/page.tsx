@@ -2,16 +2,18 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { getBankroll, listBets, type Bet } from "@/lib/bets";
 import { hasDb } from "@/lib/db";
-import { ALL_LEAGUES, getLeague, TIME_ZONE } from "@/lib/leagues";
+import { ALL_LEAGUES, getLeague, SPORTS, TIME_ZONE } from "@/lib/leagues";
 import { expectedValue, toAmerican } from "@/lib/odds";
 import { getLeagueData } from "@/lib/picks";
 import { PageHeader } from "../_components/page-header";
 import { Empty } from "../_components/picks-table";
 import { LoadingTable, Private } from "../_components/private";
 import { LeagueLogo } from "../_components/league-logo";
-import { changeBetStatus, removeBet, saveBankroll } from "./actions";
+import { changeBetStatus, markManualPick, removeBet, removeManualPick, saveBankroll } from "./actions";
 import { BetForm, type MatchOption } from "./bet-form";
 import { LegacyImport } from "./legacy-import";
+import { ManualPickForm } from "./manual-pick-form";
+import { compareManualVsModel, listManualPicks, MARKET_LABEL, settleManualPicks, type CompareRow, type ManualPick } from "@/lib/manual-picks";
 
 export const metadata: Metadata = { title: "Tracker de apuestas · Sports Peecks" };
 
@@ -46,6 +48,16 @@ async function Content() {
   }
 
   const matches = await upcomingMatches();
+
+  // Picks manuales: primero se califican solos los que ya terminaron; si la tabla falla, la sección no sale.
+  let manualPicks: ManualPick[] = [], compare: CompareRow[] = [];
+  try {
+    await settleManualPicks();
+    manualPicks = await listManualPicks();
+    compare = await compareManualVsModel(manualPicks);
+  } catch (err) {
+    console.error("[picks manuales]", err);
+  }
 
   // ── Números de la banca ──
   const settled = bets.filter((b) => b.status === "ganada" || b.status === "perdida");
@@ -88,6 +100,8 @@ async function Content() {
       <div className="mb-8">
         <BetForm matches={matches} bankroll={Math.max(0, Math.round(current))} />
       </div>
+
+      <ManualSection picks={manualPicks} compare={compare} matches={matches} />
 
       <h2 className="mb-2 text-base font-bold text-brand">Historial</h2>
       {bets.length === 0 ? (
@@ -257,6 +271,138 @@ async function upcomingMatches(): Promise<MatchOption[]> {
           alerts: m.alerts.map((a) => `${a.side === "home" ? m.home : m.away}: ${a.text}`),
         }))
       : [],
+  );
+}
+
+// ── Picks manuales (plan v0.5, punto 5) ──
+
+const pct = (x: { n: number; wins: number }) => (x.n ? `${Math.round((x.wins / x.n) * 100)}%` : "—");
+const sportLabel = (id: string) => {
+  const s = SPORTS.find((x) => x.id === id);
+  return s ? `${s.emoji} ${s.name}` : id;
+};
+const RESULT_TEXT: Record<string, { label: string; cls: string }> = {
+  win: { label: "Ganó", cls: "bg-brand text-black" },
+  lose: { label: "Perdió", cls: "bg-danger text-white" },
+  push: { label: "Nula", cls: "bg-muted/30 text-text" },
+};
+
+function ManualSection({ picks, compare, matches }: { picks: ManualPick[]; compare: CompareRow[]; matches: MatchOption[] }) {
+  return (
+    <section className="mb-8 space-y-3">
+      <h2 className="text-base font-bold text-pick">✍️ Mis picks vs el modelo</h2>
+      <ManualPickForm matches={matches} />
+
+      {compare.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-line">
+          <table className="w-full min-w-[560px] text-sm">
+            <thead>
+              <tr className="bg-card2 text-xs text-muted">
+                <th className="px-3 py-2 text-left font-semibold">Deporte · mercado</th>
+                <th className="px-3 py-2 font-semibold text-pick">Tus picks</th>
+                <th className="px-3 py-2 font-semibold" title="Lo que hizo el modelo en esos mismos partidos y mercado">Modelo, mismos partidos</th>
+                <th className="px-3 py-2 font-semibold" title="Todos los partidos calificados de ese deporte y mercado desde tu primer pick">Modelo en general</th>
+              </tr>
+            </thead>
+            <tbody>
+              {compare.map((c) => {
+                const mine = c.mine.n ? c.mine.wins / c.mine.n : null, same = c.same.n ? c.same.wins / c.same.n : null;
+                const better = mine !== null && same !== null ? (mine > same ? "tú" : mine < same ? "modelo" : null) : null;
+                return (
+                  <tr key={`${c.sport}|${c.market}`} className="border-t border-line bg-card text-center">
+                    <td className="px-3 py-2 text-left">
+                      {sportLabel(c.sport)} · {MARKET_LABEL[c.market]}
+                    </td>
+                    <td className={`px-3 py-2 tabular-nums ${better === "tú" ? "font-bold text-brand" : ""}`}>
+                      {pct(c.mine)} <span className="text-xs text-muted">({c.mine.wins}/{c.mine.n})</span>
+                    </td>
+                    <td className={`px-3 py-2 tabular-nums ${better === "modelo" ? "font-bold text-brand" : ""}`}>
+                      {c.same.n ? (
+                        <>
+                          {pct(c.same)} <span className="text-xs text-muted">({c.same.wins}/{c.same.n})</span>
+                        </>
+                      ) : (
+                        <span className="text-xs text-muted">{c.market === "prop" || c.market === "otro" ? "el modelo no guarda este mercado" : "—"}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">
+                      {c.general.n ? (
+                        <>
+                          {pct(c.general)} <span className="text-xs text-muted">({c.general.wins}/{c.general.n})</span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="bg-card px-3 py-2 text-xs text-muted">
+            Las nulas no cuentan. Con menos de ~30 picks por renglón la diferencia todavía puede ser suerte.
+          </p>
+        </div>
+      )}
+
+      {picks.length > 0 && (
+        <ul className="space-y-1.5">
+          {picks.map((p) => {
+            const res = p.result ? RESULT_TEXT[p.result] : null;
+            const canMark = !p.result && (!p.eventId || p.market === "prop" || p.market === "otro");
+            return (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-card px-3 py-2 text-sm">
+                <div className="min-w-0">
+                  <div>
+                    <b>{p.pick}</b> <span className="text-xs text-muted">· {MARKET_LABEL[p.market]} · {p.odds.toFixed(2)} ({toAmerican(p.odds)})</span>
+                  </div>
+                  <div className="text-xs text-muted">
+                    {sportLabel(p.sport)} · {p.match}
+                    {p.kickoff ? ` · ${fmtDate(p.kickoff)}` : ""}
+                    {p.model && <> · modelo: {RESULT_TEXT[p.model].label.toLowerCase()}</>}
+                  </div>
+                  {p.reason && <div className="text-xs italic text-muted">“{p.reason}”</div>}
+                </div>
+                <div className="flex items-center gap-1">
+                  {res ? (
+                    <form action={markManualPick} className="flex items-center gap-1">
+                      <input type="hidden" name="id" value={p.id} />
+                      <input type="hidden" name="result" value="pendiente" />
+                      <span className={`rounded px-2 py-0.5 text-xs font-bold ${res.cls}`}>{res.label}</span>
+                      <button title="Regresar a pendiente" className="text-xs opacity-60 hover:opacity-100">
+                        ↺
+                      </button>
+                    </form>
+                  ) : canMark ? (
+                    ([
+                      ["win", "✓", "Ganó"],
+                      ["lose", "✗", "Perdió"],
+                      ["push", "∅", "Nula"],
+                    ] as const).map(([r, label, title]) => (
+                      <form key={r} action={markManualPick}>
+                        <input type="hidden" name="id" value={p.id} />
+                        <input type="hidden" name="result" value={r} />
+                        <button title={title} className="rounded border border-line px-2 py-0.5 hover:bg-card2">
+                          {label}
+                        </button>
+                      </form>
+                    ))
+                  ) : (
+                    <span className="text-xs text-muted">se califica solo al terminar</span>
+                  )}
+                  <form action={removeManualPick}>
+                    <input type="hidden" name="id" value={p.id} />
+                    <button title="Borrar pick" className="ml-1 text-muted hover:text-danger">
+                      🗑
+                    </button>
+                  </form>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 

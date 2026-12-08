@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { deleteBet, insertBet, setBankroll, setBetStatus, type BetStatus } from "@/lib/bets";
+import { deleteManualPick, insertManualPick, setManualResult, sportOfLeague, type ManualMarket, type ManualResult } from "@/lib/manual-picks";
 import { getLeague } from "@/lib/leagues";
 import { parseOdds } from "@/lib/odds";
 import { getLeagueData, type Recommendation } from "@/lib/picks";
@@ -133,4 +134,90 @@ export async function importLegacyBets(json: string): Promise<{ imported: number
   }
   revalidatePath("/tracker");
   return { imported };
+}
+
+// ── Picks manuales (plan v0.5, punto 5) ─────────────────
+
+export type ManualFormState = { ok?: boolean; error?: string } | undefined;
+
+const MARKETS: ManualMarket[] = ["ml", "spread", "total", "prop", "otro"];
+const SPORT_IDS = ["soccer", "basketball", "hockey", "american"];
+
+export async function addManualPick(_prev: ManualFormState, form: FormData): Promise<ManualFormState> {
+  if (!(await isLoggedIn())) return { error: "Tu sesión expiró. Vuelve a entrar." };
+
+  const oddsInput = String(form.get("odds") ?? "").trim();
+  const odds = parseOdds(oddsInput);
+  if (!odds) return { error: "El momio no es válido. Ejemplos: 1.85, -150, +200." };
+  const market = String(form.get("market") ?? "") as ManualMarket;
+  if (!MARKETS.includes(market)) return { error: "Elige el mercado." };
+  const reason = String(form.get("reason") ?? "").trim().slice(0, 200) || null;
+  const lineText = String(form.get("line") ?? "").trim().replace(",", ".");
+  const line = lineText ? Number(lineText) : null;
+  if (line !== null && !Number.isFinite(line)) return { error: "La línea no es un número (ej. -1.5 o 2.5)." };
+
+  const matchKey = String(form.get("match") ?? "");
+  let sport: string, leagueId: string | null = null, eventId: string | null = null, kickoff: string | null = null, match: string;
+  let home = "Local", away = "Visita";
+  if (matchKey === "manual") {
+    match = String(form.get("manualMatch") ?? "").trim();
+    sport = String(form.get("sport") ?? "");
+    if (!match) return { error: "Escribe el partido." };
+    if (!SPORT_IDS.includes(sport)) return { error: "Elige el deporte." };
+  } else {
+    const [lid, eid] = matchKey.split("|");
+    const league = getLeague(lid ?? "");
+    if (!league || !eid) return { error: "Elige un partido." };
+    const data = await getLeagueData(league.id);
+    const m = data.ok ? data.upcoming.find((x) => x.id === eid) : undefined;
+    if (!m) return { error: "Ese partido ya no está disponible (¿ya empezó?)." };
+    sport = sportOfLeague(league.id);
+    leagueId = league.id;
+    eventId = eid;
+    kickoff = m.kickoff;
+    match = `${m.home} vs ${m.away}`;
+    home = m.home;
+    away = m.away;
+  }
+
+  // Qué se apostó: en ML/hándicap/total se elige el lado; en prop/otro se escribe.
+  let side: string | null = null, pick: string;
+  if (market === "prop" || market === "otro") {
+    pick = String(form.get("pick") ?? "").trim().slice(0, 120);
+    if (!pick) return { error: "Escribe tu pick (ej. LeBron más de 25.5 puntos)." };
+  } else {
+    side = String(form.get("side") ?? "");
+    const sides = market === "total" ? ["over", "under"] : market === "ml" ? ["home", "away", "draw"] : ["home", "away"];
+    if (!sides.includes(side)) return { error: "Elige tu lado." };
+    if (market === "ml" && side === "draw" && sport !== "soccer") return { error: "En este deporte no hay empate." };
+    if (market !== "ml" && line === null) return { error: "Escribe la línea (ej. -1.5 o 2.5)." };
+    const team = side === "home" ? home : side === "away" ? away : "";
+    pick =
+      market === "ml"
+        ? side === "draw" ? "Empate" : `${team} gana`
+        : market === "spread"
+          ? `${team} ${line! > 0 ? "+" : ""}${line}`
+          : `${side === "over" ? "Más" : "Menos"} de ${line}`;
+  }
+
+  await insertManualPick({ sport, leagueId, eventId, kickoff, match, market, side, line: market === "ml" ? null : line, pick, oddsInput, odds, reason });
+  revalidatePath("/tracker");
+  return { ok: true };
+}
+
+export async function markManualPick(form: FormData) {
+  if (!(await isLoggedIn())) return;
+  const id = Number(form.get("id"));
+  const result = String(form.get("result"));
+  if (!Number.isInteger(id) || !["win", "lose", "push", "pendiente"].includes(result)) return;
+  await setManualResult(id, result === "pendiente" ? null : (result as ManualResult));
+  revalidatePath("/tracker");
+}
+
+export async function removeManualPick(form: FormData) {
+  if (!(await isLoggedIn())) return;
+  const id = Number(form.get("id"));
+  if (!Number.isInteger(id)) return;
+  await deleteManualPick(id);
+  revalidatePath("/tracker");
 }

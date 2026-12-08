@@ -138,6 +138,31 @@ export function ensureSchema() {
         updated_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (league_id, event_id)
       )`;
+
+    // Picks manuales (plan v0.5, punto 5; ver lib/manual-picks.ts). Tus picks propios, sin dinero,
+    // para comparar tu % de aciertos contra el del modelo.
+    //   market = "ml" | "spread" | "total" | "prop" | "otro"
+    //   side   = "home" | "away" | "draw" | "over" | "under" (vacío en prop/otro)
+    //   result = "win" | "lose" | "push" (vacío mientras no termina)
+    await sql`
+      CREATE TABLE IF NOT EXISTS manual_picks (
+        id          serial       PRIMARY KEY,
+        created_at  timestamptz  NOT NULL DEFAULT now(),
+        sport       text         NOT NULL,
+        league_id   text,
+        event_id    text,
+        kickoff     timestamptz,
+        match       text         NOT NULL,
+        market      text         NOT NULL,
+        side        text,
+        line        real,
+        pick        text         NOT NULL,
+        odds_input  text         NOT NULL,
+        odds        numeric(8,3) NOT NULL,
+        reason      text,
+        result      text,
+        settled_at  timestamptz
+      )`;
   })().catch((err) => {
     schemaReady = null; // si falló, que lo vuelva a intentar la próxima vez
     throw err;
