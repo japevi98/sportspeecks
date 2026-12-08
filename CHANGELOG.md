@@ -41,7 +41,7 @@ Todo lo que cambió desde v0.3 (28 nov – 8 dic 2026).
 
 - Ligas nuevas: Ligue 1, Europa League y Conference League. La Conference empieza en observación y no recomienda nada hasta que tú la actives.
 - Logos oficiales de cada liga (de ESPN) y nuevo orden del fútbol.
-- Corrección del moneyline en NHL.
+- NHL (y todas las ligas): la columna del pick (ML o hándicap) ya calculaba bien; se renombró a **Pick recomendado**, se movió al final y va en morado en todas las tablas.
 - Nueva página de Inicio: derecha del día, parlay, partidos en vivo, notas del parche y partidos de hoy. "Próximos 3 días" se movió a `/proximos`.
 - En vivo en cada liga: marcador al momento y recálculo con el tiempo que falta.
 - Rediseño estilo vidrio y tablas más compactas, sin scroll lateral.
