@@ -34,6 +34,8 @@ export type EspnEvent = {
   note?: string;
   /** Temporada, p. ej. "2026-27", "2026" o "2026-27 Apertura" (Liga MX) */
   season: string;
+  /** Fase según ESPN, p. ej. "league-phase" o "round-of-16" (sirve para saber si es eliminatoria) */
+  phase?: string;
   /** Momios de DraftKings que ESPN publica gratis (moneyline, hándicap y total), si hay */
   lines?: EspnLines;
   /** En vivo: periodo (tiempo, cuarto o periodo: 1, 2, 3…) y reloj de ESPN ("67'", "4:32") */
@@ -62,8 +64,16 @@ export type EspnLines = {
   total?: { over: LineOdds; under: LineOdds };
 };
 
-/** Estadísticas de tabla de un equipo: partidos jugados, a favor y en contra. */
-export type EspnStanding = { gp: number; pf: number; pa: number };
+/**
+ * Estadísticas de tabla de un equipo: partidos jugados, a favor y en contra.
+ * `pos` es la etiqueta de posición que se muestra junto al nombre: "3" (tabla general
+ * de fútbol), "E3"/"O5" (conferencia Este/Oeste en MLS, NBA y NHL) o "A4"/"N2"
+ * (seed de la AFC/NFC en la NFL).
+ */
+export type EspnStanding = { gp: number; pf: number; pa: number; pos?: string };
+
+/** Letra de la conferencia según el nombre corto que da ESPN. */
+const CONF_LETTER: Record<string, string> = { East: "E", West: "O", AFC: "A", NFC: "N" };
 
 async function getJson(url: string): Promise<unknown> {
   const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -150,6 +160,7 @@ export async function getScoreboard(espnPath: string, dates: string): Promise<Es
       away: parseTeam(away),
       note,
       season: seasonLabel(str(seasonInfo.displayName), str(seasonInfo.year), str(obj(e.season).slug)),
+      phase: str(obj(e.season).slug) || undefined,
       lines: parseLines(obj(arr(comp.odds)[0])),
       weather: parseWeather(obj(e.weather)),
       period: Number(status.period) || undefined,
@@ -256,7 +267,10 @@ export async function getStandings(espnPath: string): Promise<Map<string, EspnSt
 
   // Las tablas pueden venir anidadas (conferencias, grupos...), así que las
   // recorremos todas.
+  // En NBA/NHL/NFL la posición es el "seed" de playoffs; en fútbol (y MLS), el lugar en la tabla.
+  const us = !espnPath.startsWith("soccer/");
   const visit = (node: Obj) => {
+    const letter = CONF_LETTER[str(node.abbreviation)] ?? "";
     for (const rawEntry of arr(obj(node.standings).entries)) {
       const entry = obj(rawEntry);
       const id = str(obj(entry.team).id);
@@ -265,7 +279,9 @@ export async function getStandings(espnPath: string): Promise<Map<string, EspnSt
         if (typeof s.name === "string" && typeof s.value === "number") stats[s.name] = s.value;
       }
       const gp = stats.gamesPlayed ?? (stats.wins ?? 0) + (stats.losses ?? 0) + (stats.ties ?? 0);
-      if (id) out.set(id, { gp, pf: stats.pointsFor ?? 0, pa: stats.pointsAgainst ?? 0 });
+      const place = us ? (stats.playoffSeed ?? stats.rank) : (stats.rank ?? stats.playoffSeed);
+      const pos = place && place > 0 ? `${letter}${Math.round(place)}` : undefined;
+      if (id) out.set(id, { gp, pf: stats.pointsFor ?? 0, pa: stats.pointsAgainst ?? 0, pos });
     }
     arr(node.children).map(obj).forEach(visit);
   };

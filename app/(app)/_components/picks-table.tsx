@@ -214,8 +214,8 @@ function MatchInfo({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
         {m.note && <> · {m.note}</>}
       </div>
       <div className="space-y-0.5 font-semibold">
-        <TeamLine name={m.home} logo={m.homeLogo} tag="L" />
-        <TeamLine name={m.away} logo={m.awayLogo} tag="V" />
+        <TeamLine name={m.home} logo={m.homeLogo} pos={m.homePos} tag="L" />
+        <TeamLine name={m.away} logo={m.awayLogo} pos={m.awayPos} tag="V" />
       </div>
       {(m.alerts.length > 0 || m.market?.value || m.market?.radar) && (
         <div className="space-y-1">
@@ -236,13 +236,26 @@ function MatchInfo({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
   );
 }
 
-function TeamLine({ name, logo, tag }: { name: string; logo?: string; tag: string }) {
+function TeamLine({ name, logo, pos, tag }: { name: string; logo?: string; pos?: string; tag: string }) {
   return (
     <div className="flex items-center gap-1.5">
       <span className="w-3 text-[10px] font-bold text-muted">{tag}</span>
       <Logo src={logo} />
-      <span className="truncate">{name}</span>
+      <span className="truncate">
+        <Pos pos={pos} />
+        {name}
+      </span>
     </div>
+  );
+}
+
+/** Posición en la tabla, chiquita y gris, a la izquierda del nombre: "(3)", "(E3)", "(A4)". */
+function Pos({ pos }: { pos?: string }) {
+  if (!pos) return null;
+  return (
+    <span className="mr-1 text-[10px] font-medium text-muted tabular-nums" title="Posición en la tabla">
+      ({pos})
+    </span>
   );
 }
 
@@ -476,13 +489,20 @@ export function Empty({ children }: { children: string }) {
   return <p className="glass rounded-2xl border border-dashed border-line p-4 text-sm text-muted">{children}</p>;
 }
 
-export function Teams(p: { home: string; away: string; homeLogo?: string; awayLogo?: string }) {
+export function Teams(p: { home: string; away: string; homeLogo?: string; awayLogo?: string; homePos?: string; awayPos?: string }) {
   return (
     <div className="flex flex-wrap items-center gap-x-1.5 font-semibold">
       <Logo src={p.homeLogo} />
-      {p.home} <span className="font-normal text-muted">vs</span>
+      <span>
+        <Pos pos={p.homePos} />
+        {p.home}
+      </span>{" "}
+      <span className="font-normal text-muted">vs</span>
       <Logo src={p.awayLogo} />
-      {p.away}
+      <span>
+        <Pos pos={p.awayPos} />
+        {p.away}
+      </span>
     </div>
   );
 }

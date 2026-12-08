@@ -25,6 +25,9 @@ type MatchBase = {
   away: string;
   homeLogo?: string;
   awayLogo?: string;
+  /** Posición en la tabla para mostrar junto al nombre: "3", "E3", "A4"… (ver EspnStanding.pos) */
+  homePos?: string;
+  awayPos?: string;
   /** Fecha ya formateada en hora de CDMX, p. ej. "sáb 28 nov, 09:00" */
   date: string;
   /** Texto extra, p. ej. "Goles esperados 1.8 – 0.9" o "Cuartos de final" */
@@ -241,15 +244,22 @@ export async function getLeagueData(leagueId: string): Promise<LeagueData> {
     const finished: FinishedMatch[] = [];
     // Lo que hace falta para armar el pick recomendado DESPUÉS de mezclar con el mercado.
     const pickCtx = new Map<string, PickCtx>();
+    // Posición en la tabla de cada equipo. En Champions/Europa/Conference la tabla es
+    // la de la fase de liga: en eliminatorias no se muestra.
+    const posById = new Map(standings.map(([id, s]) => [id, s.pos]));
+    const uefa = league.espn.startsWith("soccer/uefa.");
 
     for (const e of all) {
       const t = Date.parse(e.date);
+      const showPos = !(uefa && e.phase && e.phase !== "league-phase");
       const base: MatchBase = {
         id: e.id,
         home: e.home.short,
         away: e.away.short,
         homeLogo: e.home.logo,
         awayLogo: e.away.logo,
+        homePos: showPos ? posById.get(e.home.id) : undefined,
+        awayPos: showPos ? posById.get(e.away.id) : undefined,
         date: dateFmt.format(t),
         note: e.note,
         kickoff: e.date,

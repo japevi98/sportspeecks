@@ -67,7 +67,7 @@ export function LiveCard({ league, m, showLeague = false }: { league: League; m:
               <LeagueName league={league} size={14} />
             </div>
           )}
-          <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
+          <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} homePos={m.homePos} awayPos={m.awayPos} />
           <div className="text-xs font-semibold text-danger">● {calc?.minute || m.detail}</div>
         </div>
         <div className="text-2xl font-extrabold tabular-nums">{m.score}</div>
@@ -214,7 +214,7 @@ export function ResultsGroup({ matches, saved }: { matches: FinishedMatch[]; sav
                 return (
                   <tr key={m.id} className="border-t border-line bg-card">
                     <td className="px-3 py-2">
-                      <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} />
+                      <Teams home={m.home} away={m.away} homeLogo={m.homeLogo} awayLogo={m.awayLogo} homePos={m.homePos} awayPos={m.awayPos} />
                       <div className="text-xs text-muted">{m.date.split(",")[1]?.trim()} · Final</div>
                     </td>
                     <td className="px-3 py-2 text-center text-base font-extrabold whitespace-nowrap tabular-nums">{m.score}</td>
