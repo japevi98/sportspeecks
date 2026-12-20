@@ -6,6 +6,8 @@ import { getLeague, TIME_ZONE } from "@/lib/leagues";
 import type { TeamProps } from "@/lib/props/espn";
 import { getMatchProps } from "@/lib/props/match";
 import { getBookProps } from "@/lib/props/book";
+import { getOddsApiProps, playerKey, type OddsApiProps } from "@/lib/props/odds-api";
+import { applyLineup, getLineup } from "@/lib/props/lineup";
 import type { BookLine } from "@/lib/props/stats";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
 import { PageHeader } from "../../../_components/page-header";
@@ -55,12 +57,29 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
   const league = getLeague(liga);
   if (!league || !PROPS_LEAGUES.includes(liga) || !/^\d+$/.test(id) || id === "0") notFound();
 
-  const [data, book, defense] = await Promise.all([getMatchProps(liga, id), getBookProps(league.espn, id), getDefenseRanks(league.espn)]);
+  const [data, espnBook, defense] = await Promise.all([getMatchProps(liga, id), getBookProps(league.espn, id), getDefenseRanks(league.espn)]);
+  let book = espnBook;
   if (!data.ok) {
     return <p className="rounded-lg border border-dashed border-line p-4 text-sm text-muted">⚠️ {data.error}</p>;
   }
-  const home = withBook(data.home, book), away = withBook(data.away, book);
-  const withOdds = Object.keys(book).length > 0;
+  // ¿Algún prop trae momio? (NFL: ESPN manda la línea de DraftKings pero sin momio.)
+  const hasPrices = (b: Record<string, BookLine>) => Object.values(b).some((x) => x.over !== undefined || x.alts.length > 0);
+  const lines = Object.keys(book).length > 0;
+  // NFL sin momios en ESPN: los pedimos a The Odds API (gasta cuota, ver lib/props/odds-api.ts).
+  let oddsApi: OddsApiProps | null = null;
+  if (liga === "nfl" && !hasPrices(book) && data.date) {
+    oddsApi = await getOddsApiProps(data.home.name, data.away.name, data.date);
+    book = { ...book, ...bookFromOddsApi(oddsApi, [data.home, data.away]) };
+  }
+  const viaApi = Boolean(oddsApi && hasPrices(book));
+  // Alineaciones y lesiones de hoy: el Out se va al final y su carga se reparte (lib/props/lineup.ts).
+  const lineup = data.date ? await getLineup(league.espn, id, data.date, [data.home.id, data.away.id]) : null;
+  const sport = league.kind === "soccer" ? "soccer" : league.espn.split("/")[0];
+  const adjHome = lineup ? applyLineup(data.home, lineup, sport) : { team: data.home, notes: [] };
+  const adjAway = lineup ? applyLineup(data.away, lineup, sport) : { team: data.away, notes: [] };
+  const lineupNotes = [...adjAway.notes, ...adjHome.notes];
+  const home = withBook(adjHome.team, book), away = withBook(adjAway.team, book);
+  const withOdds = hasPrices(book);
 
   // Vista por jugador: las tarjetas de siempre.
   const playersView = (
@@ -73,17 +92,17 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
   // En fútbol no hay momios gratis de props: tú escribes el de Playdoit en cada renglón
   // y las 5 mejores y el SGP se recalculan en tu navegador.
   const soccer = league.kind === "soccer";
+  // Sin momios gratis (fútbol siempre; NFL/NBA/NHL cuando DraftKings no los manda): tú escribes el de tu casa.
+  const manualOdds = soccer || !withOdds;
   const sgpLiga = soccer ? "soccer" : liga;
   const defs = marketDefsFor(liga, league.kind);
   const markets = (defs ?? []).map((def) => ({ def, rows: marketRows(def, home, away, defense) }));
   const sgp = defs ? recommendSgp(sgpLiga, markets.flatMap((m) => m.rows)) : null;
-  const sgpNote = soccer
+  const sgpNote = manualOdds && liga !== "nhl"
     ? `Escribe tus momios de Playdoit en la columna Momio: en cuanto haya 2 o más piernas con edge ≥ +${EDGE_MIN_SGP} y ${PROB_MIN_SGP} % o más (mismo guion), aquí aparece el SGP.`
     : liga === "nhl"
       ? "En la NHL no armamos SGP (así lo pide el plan)."
-      : !withOdds
-        ? "Sin momios de DraftKings todavía: el SGP aparece cuando salgan (casi siempre el día del partido)."
-        : `No hay al menos 2 piernas con edge ≥ +${EDGE_MIN_SGP} y ${PROB_MIN_SGP} % o más que vayan con el mismo guion. Mejor no forzarlo.`;
+      : `No hay al menos 2 piernas con edge ≥ +${EDGE_MIN_SGP} y ${PROB_MIN_SGP} % o más que vayan con el mismo guion. Mejor no forzarlo.`;
 
   return (
     <>
@@ -98,10 +117,25 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
       <p className="mb-4 rounded-lg border border-line bg-card2 p-3 text-xs text-muted">
         Mueve la línea para ver cuántas veces la pasó. <b className="text-brand">Verde</b> = over, <b className="text-danger">rojo</b> = under. El
         &quot;estimado&quot; le da más peso a los partidos recientes. Escribe la cuota de tu casa para ver el EV.
-        {withOdds ? (
+        {viaApi ? (
+          <>
+            {" "}
+            Los props con 💵 traen la línea y el momio de DraftKings vía The Odds API (se actualizan cada ~3 h para cuidar tu cuota
+            {oddsApi?.remaining !== undefined && <>; quedan {oddsApi.remaining} consultas este mes</>}).
+          </>
+        ) : withOdds ? (
           <> Los props con 💵 ya traen la línea y el momio de DraftKings (se actualizan cada ~15 min).</>
         ) : (
-          league.kind === "us" && <> Los momios de DraftKings salen normalmente el día del partido; mientras, escribe el tuyo.</>
+          league.kind === "us" &&
+          (lines ? (
+            <>
+              {" "}
+              ESPN trae la línea de DraftKings pero sin momio
+              {oddsApi?.skipped && <> y The Odds API no se usó ({oddsApi.skipped})</>}: escribe el de tu casa en la columna Momio y la app calcula el edge.
+            </>
+          ) : (
+            <> Los momios de DraftKings salen normalmente el día del partido; mientras, escribe el tuyo en la columna Momio.</>
+          ))
         )}
       </p>
 
@@ -109,12 +143,14 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
         <p className="mb-4 text-xs text-muted">⚽ Solo cuentan los partidos de {league.name} (sin copas). ESPN no da lesionados de fútbol: revisa las alineaciones antes de apostar.</p>
       )}
 
-      <Injuries data={data.injuries.filter((i) => i.status !== "Injured Reserve")} />
+      <LineupNotes notes={lineupNotes} updatedAt={lineup?.updatedAt} soccer={league.kind === "soccer"} />
+
+      <Injuries data={(lineup?.injuries ?? data.injuries).filter((i) => i.status !== "Injured Reserve")} />
 
       {defs ? (
         <MarketTabs
           liga={sgpLiga}
-          manualOdds={soccer}
+          manualOdds={manualOdds}
           markets={markets}
           best={bestProps(markets.flatMap((m) => m.rows))}
           sgp={sgp}
@@ -130,7 +166,33 @@ async function PropsContent({ params }: { params: PageProps<"/partido/[liga]/[id
 
 /** Le pega a cada prop de jugador sus momios de DraftKings (misma llave: "idJugador-idProp"). */
 function withBook(team: TeamProps, book: Record<string, BookLine>): TeamProps {
-  return { ...team, players: team.players.map((pl) => ({ ...pl, props: pl.props.map((p) => (book[p.id] ? { ...p, book: book[p.id] } : p)) })) };
+  // `season` solo lo usa "Props del día": no lo mandamos al navegador.
+  return {
+    ...team,
+    players: team.players.map((pl) => ({ ...pl, props: pl.props.map((p) => ({ ...p, season: undefined, ...(book[p.id] ? { book: book[p.id] } : {}) })) })),
+  };
+}
+
+const timeFmt = new Intl.DateTimeFormat("es-MX", { timeZone: TIME_ZONE, hour: "numeric", minute: "2-digit" });
+
+/** 🔄 Cambios de alineación de hoy y la hora en que se revisaron. */
+function LineupNotes({ notes, updatedAt, soccer }: { notes: string[]; updatedAt?: string; soccer: boolean }) {
+  if (!updatedAt) return null;
+  return (
+    <div className="mb-4 rounded-lg border border-pick/40 bg-pick/5 p-3 text-xs">
+      <p className="text-muted">
+        🔄 Alineaciones y lesiones revisadas a las <b className="text-text">{timeFmt.format(Date.parse(updatedAt))}</b> (cada 10 min desde 3 h antes del partido).
+        {soccer && notes.length === 0 && <> La alineación de fútbol sale ~1 h antes.</>}
+      </p>
+      {notes.length > 0 && (
+        <ul className="mt-1.5 space-y-0.5 font-semibold text-pick">
+          {notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 function Injuries({ data }: { data: { team: string; name: string; status: string; detail: string }[] }) {
@@ -186,4 +248,19 @@ function TeamColumn({ team, rival, isHome }: { team: TeamProps; rival: string; i
       </div>
     </section>
   );
+}
+
+/**
+ * Pasa los momios de The Odds API (por nombre de jugador) a la llave de las tarjetas
+ * ("idJugador-idProp" de ESPN). Si un nombre no empata, ese jugador se queda sin momio.
+ */
+function bookFromOddsApi(api: OddsApiProps, teams: TeamProps[]): Record<string, BookLine> {
+  const out: Record<string, BookLine> = {};
+  for (const team of teams)
+    for (const pl of team.players) {
+      const props = api.players[playerKey(pl.name)];
+      if (!props) continue;
+      for (const [propId, line] of Object.entries(props)) out[`${pl.id}-${propId}`] = line;
+    }
+  return out;
 }

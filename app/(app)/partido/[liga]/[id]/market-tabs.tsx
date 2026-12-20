@@ -3,6 +3,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { bestProps, recommendSgp, type MarketDef, type MarketRow, type Sgp } from "@/lib/props/markets";
 import { parseOdds } from "@/lib/odds";
+import { blendProb, MAX_SANE_EDGE, ONE_SIDE_MARGIN } from "@/lib/props/stats";
 
 // Props por mercado (plan v0.5, punto 3): arriba las 5 mejores, luego el SGP,
 // luego una pestaña por mercado. El botón de arriba cambia a la vista por jugador
@@ -45,22 +46,57 @@ function Defense({ r }: { r: MarketRow }) {
   );
 }
 
+/** "¿Por qué?" de un prop (lib/props/markets.ts → propWhy). */
+function WhyProp({ r }: { r: MarketRow }) {
+  if (r.out || !r.why.length) return null;
+  const unclear = (r.edge ?? 0) > 0 && r.whyStrong === 0;
+  return (
+    <ul className="mt-0.5 space-y-0.5 text-[10px] leading-snug text-muted">
+      {r.why.map((l) => (
+        <li key={l}>· {l}</li>
+      ))}
+      {unclear && <li className="font-semibold text-warn">⚠️ Edge sin razón clara: revisar</li>}
+    </ul>
+  );
+}
+
+/** ⚠️ Edge de más de +12: casi siempre es un error (línea vieja, baja que el modelo no sabe). No entra a Mejores ni al SGP. */
+function Review({ r }: { r: MarketRow }) {
+  if (!r.review) return null;
+  return (
+    <span className="ml-1 block text-[10px] font-semibold text-warn" title="Edge de más de +12: casi siempre es un error. No entra a Mejores props ni al SGP.">
+      ⚠️ revisar
+    </span>
+  );
+}
+
 function Who({ r }: { r: MarketRow }) {
   return (
     <span>
       <span className="font-semibold">{r.player}</span> <span className="text-[11px] text-muted">{r.sub ?? r.team}</span>
       {r.injury && <span className={`ml-1 text-[11px] ${r.out ? "text-danger" : "text-warn"}`}>⚠️ {r.injury}</span>}
+      {r.adjusted && !r.out && (
+        <span className="ml-1 text-[11px] text-pick" title="Proyección ajustada por la alineación o las bajas de hoy">
+          🔄 {r.adjusted}
+        </span>
+      )}
     </span>
   );
 }
 
 const toAmerican = (dec: number) => (dec >= 2 ? Math.round((dec - 1) * 100) : Math.round(-100 / (dec - 1)));
 
-/** Le pone a un renglón el momio que escribiste: edge = % del modelo − % del momio (con margen: más exigente). */
+/**
+ * Le pone a un renglón el momio que escribiste. % final = 50 % modelo + 50 % tu momio
+ * sin margen; edge = % final − % del momio (con margen: más exigente).
+ */
 function withMyOdds(r: MarketRow, text: string | undefined): MarketRow {
   const dec = text ? parseOdds(text) : null;
-  if (!dec) return r;
-  return { ...r, odds: toAmerican(dec), edge: Math.round((r.prob / 100 - 1 / dec) * 1000) / 10 };
+  if (!dec || r.out) return r; // el jugador Out no lleva edge
+  const implied = 1 / dec;
+  const prob = blendProb(r.modelProb / 100, implied / ONE_SIDE_MARGIN);
+  const edge = Math.round((prob - implied) * 1000) / 10;
+  return { ...r, odds: toAmerican(dec), prob: Math.round(prob * 100), edge, review: edge > MAX_SANE_EDGE };
 }
 
 export function MarketTabs({
@@ -92,7 +128,9 @@ export function MarketTabs({
     if (!manualOdds) return { markets: baseMarkets, best: baseBest, sgp: baseSgp, byProb: false };
     const markets = baseMarkets.map((m) => ({
       def: m.def,
-      rows: m.rows.map((r) => withMyOdds(r, myOdds[r.key])).sort((a, b) => (b.edge ?? -999) - (a.edge ?? -999) || b.prob - a.prob),
+      rows: m.rows
+        .map((r) => withMyOdds(r, myOdds[r.key]))
+        .sort((a, b) => Number(a.out) - Number(b.out) || (b.edge ?? -999) - (a.edge ?? -999) || b.prob - a.prob),
     }));
     const all = markets.flatMap((m) => m.rows);
     const withEdge = bestProps(all);
@@ -183,6 +221,9 @@ function Best({ rows, byProb, manualOdds }: { rows: MarketRow[]; byProb: boolean
                 {r.prob}% · edge <b className={edgeTone(r.edge)}>{fmtEdge(r.edge)}</b>
                 {r.valeSi !== undefined && <> · vale si {fmtOdds(r.valeSi)} o mejor</>}
               </span>
+              <div className="w-full pl-6">
+                <WhyProp r={r} />
+              </div>
             </li>
           ))}
         </ol>
@@ -272,6 +313,7 @@ function MarketTable({ rows, ...odds }: { rows: MarketRow[] } & OddsProps) {
               <tr key={r.key} className={`border-t border-line ${r.out ? "opacity-50" : ""}`}>
                 <td className="px-3 py-1.5">
                   <Who r={r} />
+                  <WhyProp r={r} />
                 </td>
                 <td className="px-2 py-1.5 font-semibold whitespace-nowrap">{pickLabel(r)}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
@@ -279,7 +321,10 @@ function MarketTable({ rows, ...odds }: { rows: MarketRow[] } & OddsProps) {
                 </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{r.projection}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{r.prob}%</td>
-                <td className={`px-2 py-1.5 text-right font-semibold tabular-nums ${edgeTone(r.edge)}`}>{fmtEdge(r.edge)}</td>
+                <td className={`px-2 py-1.5 text-right font-semibold tabular-nums ${edgeTone(r.edge)}`}>
+                  {fmtEdge(r.edge)}
+                  <Review r={r} />
+                </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
                   {r.last5.hits}/{r.last5.of}
                 </td>
@@ -298,7 +343,10 @@ function MarketTable({ rows, ...odds }: { rows: MarketRow[] } & OddsProps) {
           <li key={r.key} className={`glass rounded-xl border border-line px-3 py-2 text-sm ${r.out ? "opacity-50" : ""}`}>
             <div className="flex items-baseline justify-between gap-2">
               <Who r={r} />
-              <span className={`font-bold tabular-nums ${edgeTone(r.edge)}`}>{fmtEdge(r.edge)}</span>
+              <span className={`font-bold tabular-nums ${edgeTone(r.edge)}`}>
+                {fmtEdge(r.edge)}
+                <Review r={r} />
+              </span>
             </div>
             <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
               <span>
@@ -313,6 +361,7 @@ function MarketTable({ rows, ...odds }: { rows: MarketRow[] } & OddsProps) {
                 def. <Defense r={r} />
               </span>
             </div>
+            <WhyProp r={r} />
           </li>
         ))}
       </ul>

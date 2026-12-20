@@ -126,6 +126,33 @@ async function save(patch: ModelPatch, history: ModelPatch[]) {
             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
 }
 
+/** Un renglón por día con la mezcla modelo/Pinnacle de cada liga (para la gráfica de "¿El modelo aprende?"). */
+export type WeightLogEntry = { date: string; weights: Record<string, number> };
+const WEIGHT_LOG_DAYS = 400;
+
+/** Historial largo de pesos (el historial de parches solo guarda 14 días). */
+export async function getWeightLog(): Promise<WeightLogEntry[]> {
+  if (!hasDb()) return [];
+  try {
+    await ensureSchema();
+    const rows = await getSql()`SELECT value FROM settings WHERE key = 'weight_log'`;
+    return rows[0] ? (JSON.parse(String(rows[0].value)) as WeightLogEntry[]) : [];
+  } catch (err) {
+    console.error("[parche] pesos", err);
+    return [];
+  }
+}
+
+async function saveWeightLog(patch: ModelPatch) {
+  const entry: WeightLogEntry = {
+    date: patch.date,
+    weights: Object.fromEntries(Object.entries(patch.leagues).map(([id, lp]) => [id, lp.weight])),
+  };
+  const log = [entry, ...(await getWeightLog()).filter((e) => e.date !== patch.date)].slice(0, WEIGHT_LOG_DAYS);
+  await getSql()`INSERT INTO settings (key, value) VALUES ('weight_log', ${JSON.stringify(log)})
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+}
+
 /** El botón de Inicio: sacar (o regresar) una liga del modo observación. */
 export async function setObserveOn(leagueId: string, on: boolean) {
   const [cur, history] = await Promise.all([getModelPatch(), getPatchHistory()]);
@@ -325,6 +352,7 @@ export async function runDailyPatch({ force = false } = {}): Promise<ModelPatch 
   };
   const history = [patch, ...(await getPatchHistory()).filter((h) => h.date !== today)].slice(0, HISTORY);
   await save(patch, history);
+  await saveWeightLog(patch);
   return patch;
 }
 

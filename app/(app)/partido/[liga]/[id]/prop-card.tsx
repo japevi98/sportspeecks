@@ -2,7 +2,20 @@
 
 import { useState } from "react";
 import { expectedValue, parseOdds } from "@/lib/odds";
-import { bestBookPick, bookOdds, defaultLine, mean, modelLines, overProbability, venueWeights, type Prop } from "@/lib/props/stats";
+import {
+  bestBookPick,
+  blendProb,
+  bookOdds,
+  defaultLine,
+  mean,
+  modelLines,
+  noVigProb,
+  ONE_SIDE_MARGIN,
+  otherSide,
+  overProbability,
+  venueWeights,
+  type Prop,
+} from "@/lib/props/stats";
 
 const fmtOdds = (o: number) => (o > 0 ? `+${o}` : `${o}`);
 
@@ -33,7 +46,11 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
   // Momio: el que escribas tú; si no escribes nada, el de DraftKings para esa línea (si hay).
   const autoOdds = bookOdds(prop.book, line, side);
   const odds = oddsText ? parseOdds(oddsText) : autoOdds !== undefined ? parseOdds(fmtOdds(autoOdds)) : null;
-  const ev = odds && pSide !== null ? expectedValue(pSide, odds) : null;
+  // v0.5.1: con momio, el % final es 50 % modelo + 50 % casa sin margen (como el 1X2).
+  const other = oddsText ? undefined : otherSide(prop.book, line, side);
+  const noVig = odds ? (autoOdds !== undefined && !oddsText ? noVigProb(autoOdds, other) : 1 / odds / ONE_SIDE_MARGIN) : null;
+  const pFinal = pSide !== null && noVig !== null ? blendProb(pSide, noVig) : pSide;
+  const ev = odds && pFinal !== null ? expectedValue(pFinal, odds) : null;
   // ¿DraftKings ya puso momios? (al principio a veces solo publica la línea)
   const hasOdds = Boolean(prop.book && (prop.book.over !== undefined || prop.book.alts.length));
   const bookPick = hasOdds ? bestBookPick(values, prop.kind, prop.book!, prop.minCv, mult) : null;
@@ -228,7 +245,7 @@ export function PropCard({ prop, isHome, rival }: { prop: Prop; isHome: boolean;
       {ev !== null && (
         <div className={`mt-1 text-xs font-semibold ${ev > 0 ? "text-brand" : "text-danger"}`}>
           EV {ev > 0 ? "+" : ""}
-          {Math.round(ev * 100)}% {ev > 0.05 ? "· 💰 hay valor" : ev > 0 ? "· valor chico" : "· sin valor"}
+          {Math.round(ev * 100)}% {ev > 0.12 ? "· ⚠️ revisar (demasiado bueno)" : ev > 0.05 ? "· 💰 hay valor" : ev > 0 ? "· valor chico" : "· sin valor"}
         </div>
       )}
     </div>

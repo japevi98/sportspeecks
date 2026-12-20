@@ -50,7 +50,8 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
                                side_label, side_market, side_team, side_line, side_prob, side_odds, side_grade, side_is_pick,
                                total_label, total_kind, total_line, total_prob, total_odds, total_grade, total_is_pick,
                                xg_home, xg_away, proj_total, side_raw_prob, total_raw_prob,
-                               spread_label, spread_team, spread_line, spread_prob, spread_raw_prob, spread_odds, spread_grade)
+                               spread_label, spread_team, spread_line, spread_prob, spread_raw_prob, spread_odds, spread_grade,
+                               side_first_label, side_first_odds, total_first_label, total_first_odds)
        SELECT $1, * FROM unnest($2::text[], $3::text[], $4::timestamptz[], $5::text[], $6::text[],
                                 $7::smallint[], $8::smallint[], $9::smallint[], $10::text[], $11::text[], $12::text[],
                                 $13::smallint[], $14::smallint[], $15::smallint[],
@@ -60,7 +61,7 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
                                 $28::text[], $29::text[], $30::real[], $31::smallint[], $32::smallint[], $33::text[],
                                 $34::boolean[], $35::real[], $36::real[], $37::real[], $38::smallint[], $39::smallint[],
                                 $40::text[], $41::text[], $42::real[], $43::smallint[], $44::smallint[], $45::smallint[],
-                                $46::text[])
+                                $46::text[], $47::text[], $48::smallint[], $49::text[], $50::smallint[])
        ON CONFLICT (league_id, event_id) DO UPDATE SET
          season = EXCLUDED.season, kickoff = EXCLUDED.kickoff, home = EXCLUDED.home, away = EXCLUDED.away,
          hp = EXCLUDED.hp, dp = EXCLUDED.dp, ap = EXCLUDED.ap, rec = EXCLUDED.rec,
@@ -79,6 +80,19 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
          spread_label = EXCLUDED.spread_label, spread_team = EXCLUDED.spread_team, spread_line = EXCLUDED.spread_line,
          spread_prob = EXCLUDED.spread_prob, spread_raw_prob = EXCLUDED.spread_raw_prob,
          spread_odds = EXCLUDED.spread_odds, spread_grade = EXCLUDED.spread_grade,
+         -- primer momio (para CLV): se queda el de antes mientras el pick sea el mismo
+         side_first_label = CASE WHEN predictions.side_first_odds IS NOT NULL
+             AND predictions.side_first_label IS NOT DISTINCT FROM EXCLUDED.side_label
+           THEN predictions.side_first_label ELSE EXCLUDED.side_label END,
+         side_first_odds = CASE WHEN predictions.side_first_odds IS NOT NULL
+             AND predictions.side_first_label IS NOT DISTINCT FROM EXCLUDED.side_label
+           THEN predictions.side_first_odds ELSE EXCLUDED.side_odds END,
+         total_first_label = CASE WHEN predictions.total_first_odds IS NOT NULL
+             AND predictions.total_first_label IS NOT DISTINCT FROM EXCLUDED.total_label
+           THEN predictions.total_first_label ELSE EXCLUDED.total_label END,
+         total_first_odds = CASE WHEN predictions.total_first_odds IS NOT NULL
+             AND predictions.total_first_label IS NOT DISTINCT FROM EXCLUDED.total_label
+           THEN predictions.total_first_odds ELSE EXCLUDED.total_odds END,
          updated_at = now()
        -- una vez que el partido empezó, la predicción queda congelada
        WHERE predictions.result IS NULL AND predictions.kickoff > now()`,
@@ -136,6 +150,11 @@ export async function recordLeague(leagueId: string, { force = false } = {}) {
         spreads.map((l) => l?.rawProb ?? l?.prob ?? null),
         spreads.map((l) => l?.odds ?? null),
         spreads.map((l) => l?.grade ?? null),
+        // Primer momio visto (para CLV); en partidos ya guardados lo decide el ON CONFLICT
+        sides.map((l) => l?.label ?? null),
+        sides.map((l) => l?.odds ?? null),
+        totals.map((l) => l?.label ?? null),
+        totals.map((l) => l?.odds ?? null),
       ],
     );
   }

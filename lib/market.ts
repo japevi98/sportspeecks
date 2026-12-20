@@ -151,9 +151,9 @@ function overlap(a: string, b: string) {
 }
 
 /** El partido de las casas que corresponde a un partido de ESPN (o undefined). */
-export function findMarket(events: MarketEvent[], home: string, away: string, kickoff: string) {
+export function findMarket<T extends { home: string; away: string; kickoff: string }>(events: T[], home: string, away: string, kickoff: string) {
   const t = Date.parse(kickoff);
-  let best: MarketEvent | undefined, bestScore = 0;
+  let best: T | undefined, bestScore = 0;
   for (const e of events) {
     if (Math.abs(Date.parse(e.kickoff) - t) > 3 * 3600 * 1000) continue;
     const h = overlap(e.home, home), a = overlap(e.away, away);

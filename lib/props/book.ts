@@ -7,6 +7,10 @@ import type { BookLine } from "./stats";
 // en su API "core". Solo salen el día del partido (a veces un poco antes) y
 // solo para NBA, NHL y NFL. Cada partido es 1 petición, guardada 15 min.
 //
+// OJO NFL (revisado el 20 dic 2026): ESPN manda la LÍNEA de cada prop de NFL pero
+// SIN momio (0 de 1,617 en DET @ MIN). NBA sí trae momios. Sin momio guardamos
+// solo la línea, y la página de props pone la cajita para escribir el de tu casa.
+//
 // Cómo vienen:
 //  - "Total Points" llega en pares con la misma línea: el primero es Over y el
 //    segundo Under (lo revisamos contra los "Milestones").
@@ -64,6 +68,14 @@ const MARKETS: Record<string, Record<string, string[]>> = {
     "Rushing Yards Milestones": ["rushYds", "qbRush"],
     "Passing Touchdown Milestones": ["passTD"],
     "Receptions Milestones": ["rec"],
+    // Nombres que ESPN usa para NFL desde dic 2026 (revisado con DET @ MIN, 20 dic):
+    "Rushing Attempts Milestones": ["rushAtt"],
+    "Passing Completions Milestones": ["completions"],
+    "Interceptions Thrown Milestones": ["passInt"],
+    "Tackles + Assists Milestones": ["tackles"],
+    "Sacks Milestones": ["sacks"],
+    "Total Field Goals Made": ["fg"],
+    "Field Goals Made Milestones": ["fg"],
   },
 };
 

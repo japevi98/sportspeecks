@@ -9,6 +9,12 @@ import { mean, type Prop, type PropGame, type PropKind } from "./stats";
 // Los partidos ya jugados no cambian, así que se guardan en caché para siempre.
 
 const LAST_N = 10;
+/**
+ * Para el acierto "de temporada" y "vs este rival" (Props del día, v0.5.2) bajamos hasta
+ * 20 partidos de la temporada actual. El modelo sigue usando solo los últimos 10.
+ * Los boxscores se guardan para siempre, así que solo cuesta la primera vez.
+ */
+const SEASON_N = 20;
 
 type Obj = Record<string, unknown>;
 export const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
@@ -58,7 +64,18 @@ export type SportConfig = {
   rank: (roles: string[], avg: (k: string) => number, props: Prop[]) => number;
 };
 
-export type PlayerProps = { id: string; name: string; tag: string; games: number; injury?: string; props: Prop[] };
+export type PlayerProps = {
+  id: string;
+  name: string;
+  tag: string;
+  games: number;
+  injury?: string;
+  props: Prop[];
+  /** Fútbol: de 0 a 1, qué tan seguido fue titular en sus últimos partidos */
+  startRate?: number;
+  /** Ajuste por alineación/lesiones de hoy (lib/props/lineup.ts): id del prop ("pts") → "+18 % por la baja de X" */
+  adjusted?: Record<string, string>;
+};
 export type TeamProps = { id: string; abbr: string; name: string; logo?: string; teamProps: Prop[]; players: PlayerProps[]; gamesFound: number };
 export type Injury = { team: string; name: string; status: string; detail: string };
 export type MatchProps =
@@ -147,6 +164,23 @@ async function gameBox(path: string, eventId: string): Promise<GameBox> {
   return { eventId, date: str(comp.date), teams };
 }
 
+/**
+ * Para calificar props (lib/props/tracker.ts): ¿ya terminó el partido? y, si sí, lo
+ * que hizo cada jugador en cada prop ("idJugador-idProp" → valor). Revisa el estado
+ * SIN caché antes de leer el boxscore, que sí se guarda para siempre.
+ */
+export async function finishedPropValues(cfg: SportConfig, path: string, eventId: string): Promise<Record<string, number> | null> {
+  const s = await getJson(`${base(path)}/summary?event=${eventId}`);
+  const comp = obj(arr(obj(s.header).competitions)[0]);
+  const type = obj(obj(comp.status).type);
+  if (str(type.state) !== "post" || type.completed === false) return null;
+  const box = await gameBox(path, eventId);
+  const out: Record<string, number> = {};
+  for (const side of Object.values(box.teams))
+    for (const p of side.players) for (const r of cfg.roles) for (const pp of r.props) out[`${p.id}-${pp.id}`] = pp.get(p.s);
+  return out;
+}
+
 // ── Últimos partidos de un equipo ───────────────────────
 
 type Schedule = { year: number; games: { id: string; date: string }[] };
@@ -179,21 +213,33 @@ async function lastGames(cfg: SportConfig, path: string, teamId: string) {
     const s = await schedule(path, teamId, query, old).catch(() => null);
     for (const g of s?.games ?? []) seen.set(g.id, g);
   }
-  const ids = [...seen.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, LAST_N).map((g) => g.id);
+  const lastIds = [...seen.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, LAST_N).map((g) => g.id);
+  const seasonIds = [...now.games].sort((a, b) => b.date.localeCompare(a.date)).slice(0, SEASON_N).map((g) => g.id);
+  const ids = [...new Set([...lastIds, ...seasonIds])];
   const boxes: GameBox[] = [];
   for (let i = 0; i < ids.length; i += 4) {
     const batch = await Promise.allSettled(ids.slice(i, i + 4).map((id) => gameBox(path, id)));
     for (const b of batch) if (b.status === "fulfilled") boxes.push(b.value);
   }
-  return boxes.sort((a, b) => b.date.localeCompare(a.date));
+  return { boxes: boxes.sort((a, b) => b.date.localeCompare(a.date)), seasonIds: new Set(seasonIds) };
 }
 
 // ── Armar los props ─────────────────────────────────────
 
 const EMPTY: TeamSide = { abbr: "?", home: false, stats: { points: 0 }, periods: [], players: [] };
 
-function buildTeam(cfg: SportConfig, teamId: string, abbr: string, name: string, logo: string | undefined, boxes: GameBox[], injuries: Injury[]): TeamProps {
-  const games = boxes.filter((b) => b.teams[teamId]);
+function buildTeam(
+  cfg: SportConfig,
+  teamId: string,
+  abbr: string,
+  name: string,
+  logo: string | undefined,
+  { boxes, seasonIds }: { boxes: GameBox[]; seasonIds: Set<string> },
+  injuries: Injury[],
+): TeamProps {
+  const mine = boxes.filter((b) => b.teams[teamId]);
+  const games = mine.slice(0, LAST_N); // lo que usa el modelo
+  const seasonGames = mine.filter((b) => seasonIds.has(b.eventId)); // solo para los aciertos de temporada
   const oppOf = (b: GameBox) => Object.entries(b.teams).find(([id]) => id !== teamId)?.[1] ?? EMPTY;
   const info = (b: GameBox): Omit<PropGame, "value"> => ({ eventId: b.eventId, date: b.date, opp: oppOf(b).abbr, home: b.teams[teamId].home });
   const extra = (d: { step?: number; minCv?: number; venue?: boolean }) => ({
@@ -230,12 +276,32 @@ function buildTeam(cfg: SportConfig, teamId: string, abbr: string, name: string,
     const roles = cfg.roles.filter((r) => r.test(avg));
     if (!roles.length) continue;
     const inj = injuryOf(name);
+    // Temporada (hasta 20 partidos): lo que hizo en cada uno y contra quién.
+    const seasonRows = seasonGames.flatMap((b) => {
+      const pg = b.teams[teamId].players.find((x) => x.id === id);
+      return pg ? [{ b, s: pg.s }] : [];
+    });
     const props: Prop[] = roles.flatMap((r) =>
-      r.props.map((pp) => ({ id: `${id}-${pp.id}`, label: pp.label, kind: pp.kind, ...extra(pp), games: rows.map((row) => ({ ...info(row.b), value: pp.get(row.s) })) })),
+      r.props.map((pp) => ({
+        id: `${id}-${pp.id}`,
+        label: pp.label,
+        kind: pp.kind,
+        ...extra(pp),
+        games: rows.map((row) => ({ ...info(row.b), value: pp.get(row.s) })),
+        season: seasonRows.map((row) => ({ v: pp.get(row.s), opp: oppOf(row.b).abbr })),
+      })),
     );
     const roleNames = roles.map((r) => r.role);
     ranked.push({
-      p: { id, name, tag: cfg.tag(roleNames, avg, pos), games: rows.length, injury: inj ? `${inj.status}${inj.detail ? ` (${inj.detail})` : ""}` : undefined, props },
+      p: {
+        id,
+        name,
+        tag: cfg.tag(roleNames, avg, pos),
+        games: rows.length,
+        injury: inj ? `${inj.status}${inj.detail ? ` (${inj.detail})` : ""}` : undefined,
+        props,
+        ...(rows.some((r) => "starter" in r.s) ? { startRate: avg("starter") } : {}),
+      },
       score: cfg.rank(roleNames, avg, props),
     });
   }

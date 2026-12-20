@@ -83,6 +83,13 @@ export function ensureSchema() {
       ADD COLUMN IF NOT EXISTS spread_line real, ADD COLUMN IF NOT EXISTS spread_prob smallint,
       ADD COLUMN IF NOT EXISTS spread_raw_prob smallint, ADD COLUMN IF NOT EXISTS spread_odds smallint,
       ADD COLUMN IF NOT EXISTS spread_grade text, ADD COLUMN IF NOT EXISTS spread_result text`;
+    // Desde el 20 dic 2026 (v0.5.2): el PRIMER momio con el que vimos el pick (y su
+    // etiqueta), para medir CLV: ¿lo agarramos a mejor precio que el último antes del
+    // partido (side_odds / total_odds, que se congelan al empezar)? Si el pick cambia
+    // de lado o de línea, se vuelve a apuntar desde ahí.
+    await sql`ALTER TABLE predictions
+      ADD COLUMN IF NOT EXISTS side_first_label text, ADD COLUMN IF NOT EXISTS side_first_odds smallint,
+      ADD COLUMN IF NOT EXISTS total_first_label text, ADD COLUMN IF NOT EXISTS total_first_odds smallint`;
     // Arreglo: algunos partidos (aplazados o que ESPN marcó raro) se calificaron
     // ANTES de jugarse, con 0-0. Una calificación hecha antes del inicio no puede
     // ser real: se borra y se vuelve a calificar cuando de verdad termine.
@@ -162,6 +169,37 @@ export function ensureSchema() {
         reason      text,
         result      text,
         settled_at  timestamptz
+      )`;
+
+    // Tracker de props (v0.5.2, punto 7; ver lib/props/tracker.ts). Una fila por prop de "Props del día":
+    //   row_key = "mercado-idJugador|idJugador-idProp"; prop_key = "idJugador-idProp" (para calificar)
+    //   prob = % final (mezcla con la casa si había momio); model_prob = % del modelo solo
+    //   actual = lo que hizo de verdad; result = "win" | "lose" | "push" | "void" (no jugó / se canceló)
+    await sql`
+      CREATE TABLE IF NOT EXISTS prop_picks (
+        league_id    text        NOT NULL,
+        event_id     text        NOT NULL,
+        row_key      text        NOT NULL,
+        prop_key     text        NOT NULL,
+        sport        text        NOT NULL,
+        market       text        NOT NULL,
+        market_label text        NOT NULL,
+        player       text        NOT NULL,
+        team         text,
+        kickoff      timestamptz NOT NULL,
+        line         real        NOT NULL,
+        side         text        NOT NULL,
+        odds         smallint,
+        prob         smallint    NOT NULL,
+        model_prob   real,
+        edge         real,
+        review       boolean,
+        actual       real,
+        result       text,
+        settled_at   timestamptz,
+        created_at   timestamptz NOT NULL DEFAULT now(),
+        updated_at   timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (league_id, event_id, row_key)
       )`;
   })().catch((err) => {
     schemaReady = null; // si falló, que lo vuelva a intentar la próxima vez

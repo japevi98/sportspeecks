@@ -31,6 +31,9 @@ export function Sidebar({ collapsed, logos, onNavigate }: Props) {
       <NavLink href="/proximos" icon="📋" active={pathname === "/proximos"} labelClass={label} onClick={onNavigate}>
         Próximos 3 días
       </NavLink>
+      <NavLink href="/props" icon="🎯" active={pathname === "/props"} labelClass={label} onClick={onNavigate}>
+        Props del día
+      </NavLink>
 
       <SectionTitle collapsed={collapsed}>Deportes</SectionTitle>
       {SPORTS.map((sport) => {
@@ -78,6 +81,9 @@ export function Sidebar({ collapsed, logos, onNavigate }: Props) {
       </NavLink>
       <NavLink href="/aciertos" icon="🎯" active={pathname === "/aciertos"} labelClass={label} onClick={onNavigate}>
         Aciertos del modelo
+      </NavLink>
+      <NavLink href="/aciertos/aprende" icon="🧠" active={pathname === "/aciertos/aprende"} labelClass={label} onClick={onNavigate}>
+        ¿El modelo aprende?
       </NavLink>
       <NavLink href="/tracker" icon="📒" active={pathname === "/tracker"} labelClass={label} onClick={onNavigate}>
         Tracker de apuestas

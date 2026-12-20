@@ -89,6 +89,8 @@ export type MarketInfo = {
   source: string;
   /** Si el modelo ve valor: el resultado, la mejor cuota, la casa y el EV (0.12 = +12 %) */
   value?: { rec: Recommendation; price: number; book: string; ev: number };
+  /** ⚠️ Revisar: el EV pasa de +12 % (casi siempre es un error de datos o algo que el modelo no sabe). Nunca es 💰. */
+  review?: { rec: Recommendation; price: number; book: string; ev: number };
   /**
    * 🔭 Radar: el modelo (solo) y el mercado difieren 8 puntos o más en algún
    * resultado. `clues` son los datos que podrían explicarlo (bajas, rotación,
@@ -100,6 +102,8 @@ export type MarketInfo = {
 // Reglas para marcar "valor" 💰 (todas tienen que cumplirse):
 /** EV mínimo (5 %), para no confiar en diferencias chiquitas. */
 const MIN_VALUE_EV = 0.05;
+/** EV de más de +12 % = sospechoso: se marca "⚠️ revisar" y no cuenta como valor (v0.5.1). */
+export const MAX_SANE_EV = 0.12;
 /**
  * Desde cuántos puntos de diferencia entre el modelo y el mercado se prende el
  * radar 🔭 (8). Si el modelo se aleja tanto, casi siempre es porque no sabe algo
@@ -632,13 +636,15 @@ function marketInfo(
   const marketPct = side === "home" ? hp : side === "draw" ? dp : ap;
   const b = best[side];
   let value: MarketInfo["value"];
+  let review: MarketInfo["review"];
   if (b) {
     const ev = expectedValue(finalPct / 100, b.price);
     // La distancia se mide con el modelo SOLO (la final ya trae la mitad del mercado).
     const gap = modelPct - marketPct;
     // Regla NFL: nunca marcar 💰 a un underdog (menos de 50 % en el mercado) solo por el EV del modelo.
     const nflDog = league.espn === "football/nfl" && marketPct < 50;
-    if (ev >= MIN_VALUE_EV && Math.abs(gap) < RADAR_GAP && !nflDog) value = { rec: m.rec, price: b.price, book: b.book, ev };
+    if (ev > MAX_SANE_EV) review = { rec: m.rec, price: b.price, book: b.book, ev };
+    else if (ev >= MIN_VALUE_EV && Math.abs(gap) < RADAR_GAP && !nflDog) value = { rec: m.rec, price: b.price, book: b.book, ev };
   }
 
   // Radar: el resultado donde el modelo y el mercado más se separan.
@@ -651,7 +657,7 @@ function marketInfo(
   const radar: MarketInfo["radar"] =
     Math.abs(rm - rk) >= RADAR_GAP ? { side: rs, model: rm, market: rk, gap: rm - rk, clues: [] } : undefined;
 
-  return { hp, dp, ap, source, value, radar };
+  return { hp, dp, ap, source, value, review, radar };
 }
 
 // ── Pistas del radar ──────────────────────────────────

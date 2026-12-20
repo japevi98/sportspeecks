@@ -7,6 +7,8 @@ import type { MatchPick, PickGrade, PickLeg } from "@/lib/bet-pick";
 import { PROPS_LEAGUES } from "@/lib/props/stats";
 import { LeagueLogo } from "./league-logo";
 import { SpaBox } from "./spa-box";
+import { FormDots } from "./form-dots";
+import { pickWhy, UNCLEAR } from "@/lib/why";
 import { getSpaOdds } from "@/lib/spa-tracker";
 import { hasDb } from "@/lib/db";
 import {
@@ -115,6 +117,7 @@ function PickRow({ m, leagueId, spa }: { m: UpcomingMatch; leagueId: string; spa
       </td>
       <td className="min-w-[115px] px-2 py-3">
         <PickBox leg={legs.total} observe={m.observe} />
+        <WhyView m={m} leg={legs.total} />
         <PickFooter pick={m.pick} />
       </td>
       {spa && (
@@ -124,6 +127,7 @@ function PickRow({ m, leagueId, spa }: { m: UpcomingMatch; leagueId: string; spa
       )}
       <td className="min-w-[115px] bg-pick/[0.06] px-2 py-3">
         <PickBox leg={legs.main} observe={m.observe} />
+        <WhyView m={m} leg={legs.main} />
       </td>
     </tr>
   );
@@ -147,6 +151,7 @@ function PickCard({ m, leagueId, spa }: { m: UpcomingMatch; leagueId: string; sp
         </CardLine>
         <CardLine label="O/U">
           <PickBox leg={legs.total} observe={m.observe} />
+          <WhyView m={m} leg={legs.total} />
         </CardLine>
         {spa && (
           <CardLine label="SPA">
@@ -155,6 +160,7 @@ function PickCard({ m, leagueId, spa }: { m: UpcomingMatch; leagueId: string; sp
         )}
         <CardLine label="Recom." pick>
           <PickBox leg={legs.main} observe={m.observe} />
+          <WhyView m={m} leg={legs.main} />
         </CardLine>
       </div>
       <PickFooter pick={m.pick} />
@@ -219,7 +225,7 @@ function MatchInfo({ m, leagueId }: { m: UpcomingMatch; leagueId: string }) {
         <TeamLine name={m.home} logo={m.homeLogo} pos={m.homePos} form={m.homeForm} tag="L" />
         <TeamLine name={m.away} logo={m.awayLogo} pos={m.awayPos} form={m.awayForm} tag="V" />
       </div>
-      {(m.alerts.length > 0 || m.market?.value || m.market?.radar) && (
+      {(m.alerts.length > 0 || m.market?.value || m.market?.review || m.market?.radar) && (
         <div className="space-y-1">
           {m.alerts.map((a, i) => (
             <Chip key={i} tone={a.level === "alta" ? "danger" : "warn"}>
@@ -263,28 +269,18 @@ const formDate = new Intl.DateTimeFormat("es-MX", { timeZone: TIME_ZONE, day: "n
 
 /**
  * Forma: últimos 5 partidos en circulitos de 8 px, el más reciente a la derecha.
- * Al pasar el mouse (o tocarlo en el celular) sale rival, marcador, fecha y (en fútbol) competencia.
- * Es puro CSS (botón con foco), sin JavaScript.
+ * Aquí (en el servidor) se arma el texto de cada uno; el globito que sale al
+ * pasar el mouse o tocarlo está en form-dots.tsx.
  */
 function Form({ games }: { games?: FormGame[] }) {
   if (!games?.length) return null;
-  return (
-    <span className="ml-0.5 flex shrink-0 items-center gap-[3px]" aria-label="Últimos 5 partidos">
-      {games.map((g, i) => {
-        const d = FORM_DOT[g.r];
-        const lost = g.r === "D" && g.extra ? ` (perdió en ${g.extra})` : "";
-        const text = `${d.word}${lost} ${g.score} ${g.home ? "vs" : "en"} ${g.opp} · ${formDate.format(Date.parse(g.date))}${g.comp ? ` · ${g.comp}` : ""}`;
-        return (
-          <button key={i} type="button" className="group relative flex h-3.5 w-2.5 items-center justify-center" aria-label={text}>
-            <span className={`block h-2 w-2 rounded-full ${d.bg}`} />
-            <span className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1 hidden -translate-x-1/2 rounded-md border border-line bg-card px-2 py-1 text-[11px] font-medium whitespace-nowrap text-text shadow-lg group-hover:block group-focus:block">
-              {text}
-            </span>
-          </button>
-        );
-      })}
-    </span>
-  );
+  const dots = games.map((g) => {
+    const d = FORM_DOT[g.r];
+    const lost = g.r === "D" && g.extra ? ` (perdió en ${g.extra})` : "";
+    const text = `${d.word}${lost} ${g.score} ${g.home ? "vs" : "en"} ${g.opp} · ${formDate.format(Date.parse(g.date))}${g.comp ? ` · ${g.comp}` : ""}`;
+    return { color: d.bg, text };
+  });
+  return <FormDots dots={dots} />;
 }
 
 /**
@@ -449,6 +445,20 @@ function PickBox({ leg, observe = false }: { leg?: PickLeg; observe?: boolean })
   );
 }
 
+/** "¿Por qué?": 1 a 3 razones del pick, sacadas de los datos del modelo (lib/why.ts). */
+function WhyView({ m, leg }: { m: UpcomingMatch; leg?: PickLeg }) {
+  const why = pickWhy(m, leg);
+  if (!why) return null;
+  return (
+    <ul className="mt-1.5 space-y-0.5 text-[10px] leading-snug text-muted">
+      {why.lines.map((l) => (
+        <li key={l}>· {l}</li>
+      ))}
+      {why.unclear && <li className="font-semibold text-warn">⚠️ {UNCLEAR}</li>}
+    </ul>
+  );
+}
+
 /** Pie del partido: total esperado y de qué casa son los momios. */
 function PickFooter({ pick }: { pick?: MatchPick }) {
   if (!pick) return null;
@@ -471,6 +481,11 @@ function MarketChips({ m }: { m: UpcomingMatch }) {
           title="El modelo le da más probabilidad que la cuota: a la larga, apostar así gana dinero. Compara con la cuota de tu casa antes de apostar."
         >
           💰 Valor: {mk.value.rec} a {mk.value.price.toFixed(2)} ({mk.value.book}) · EV +{Math.round(mk.value.ev * 100)}%
+        </Chip>
+      )}
+      {mk.review && (
+        <Chip tone="warn" title="Un EV tan alto casi nunca es real: suele ser un error de datos, una baja o algo que el modelo no sabe. No cuenta como valor.">
+          ⚠️ Revisar: {mk.review.rec} a {mk.review.price.toFixed(2)} ({mk.review.book}) · EV +{Math.round(mk.review.ev * 100)}%
         </Chip>
       )}
       {mk.radar && (

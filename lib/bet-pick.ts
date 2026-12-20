@@ -82,6 +82,8 @@ export type MatchPick = {
 type Dist = Map<number, number>;
 
 const MIN_VALUE_EV = 0.05;
+/** EV de más de +12 % en un moneyline = sospechoso (ver applyRules). */
+const MAX_SANE_EV = 0.12;
 const MAX_MODEL_GAP = 8; // igual que el radar 🔭 de lib/picks.ts
 
 // ── Etiquetas 🟢🟡🔴 ────────────────────────────────────
@@ -347,6 +349,9 @@ function applyRules(legs: PickLeg[], m: PickInput, win: { home: number; away: nu
     // lo que no vale es recomendarlo solo porque el EV/edge del modelo se ve bonito.
     if (r.noUnderdogMl && l.market === "ml" && l.team && win && win[l.team] < 50 && l.prob < STRAIGHT.prob)
       l.blocked = "NFL: ML de underdog solo con seguridad (≥ 66 %), no por EV";
+    // v0.5.1: un ML con EV de más de +12 % casi siempre es error (de datos o del modelo): revisar, nunca pick.
+    if (l.market === "ml" && l.ev !== undefined && l.ev > MAX_SANE_EV)
+      l.blocked = `⚠️ revisar: EV de +${Math.round(l.ev * 100)} % es sospechoso (más de +12 %)`;
     if (r.totalMinProb !== undefined && l.market === "total" && l.prob < r.totalMinProb)
       l.blocked = `Totales de NBA solo con confianza Alta (${r.totalMinProb} % o más)`;
     if (r.bigFavNeedsLineup && !r.lineupConfirmed && l.market === "spread" && l.team && (l.line ?? 0) > 0 && win) {

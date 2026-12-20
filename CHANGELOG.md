@@ -2,6 +2,56 @@
 
 Todos los cambios de Sports Peecks, del más nuevo al más viejo.
 
+## v0.5.2 — 20 dic 2026
+
+### Alineaciones y lesiones (props)
+
+- La app revisa lesionados, alineaciones y depth charts de ESPN cada 10 min desde 3 h antes del partido (antes, cada 30 min).
+- Un jugador **Out** pasa al final, en gris y sin edge.
+- Su carga se reparte: 50 % al siguiente del depth chart y el resto entre sus compañeros, con tope de +60 %. Sacks, tacleadas, goles de campo y porteros no se reparten.
+- Aviso morado arriba de los props: "🔄 Alineaciones y lesiones revisadas a las …", con cada cambio ("X fuera → Y sube +18 %").
+- Fútbol: la proyección se ajusta con el % de partidos que el jugador sale de titular. NHL: se marca quién es el portero probable (ESPN no lo confirma).
+
+### "Por qué" en picks y props
+
+- Debajo del pick recomendado y del over/under salen 1 a 3 razones de los datos que usó el modelo: contexto con sus puntos (+/−), bajas importantes, forma, tabla y modelo contra mercado.
+- En props: aciertos en los últimos 5, proyección contra la línea, defensa del rival y ajuste por bajas.
+- Si hay edge pero ninguna razón clara, dice **"Edge sin razón clara: revisar"**.
+
+### Props del día (`/props`)
+
+- Todos los props de los partidos de hoy (hora de Mérida) en una sola tabla, ordenada por edge.
+- Filtros: deporte, mercado, edge mínimo, probabilidad mínima, rango de momio, equipo y buscador.
+- Cada renglón trae últimos 5, últimos 10, temporada, contra ese rival, una mini gráfica de los últimos 10 contra la línea y el "por qué".
+- No usa The Odds API, para no gastar la cuota.
+
+### Aciertos de props (`/props/aciertos`)
+
+- Cada prop de "Props del día" se guarda antes del partido (queda congelado al empezar) y se califica solo al terminar.
+- Por mercado: cuántos pegaron contra cuántos dijimos, Brier, ganancia con el momio y calibración por rangos (50 % a 70 %+).
+
+### Panel "¿El modelo aprende?" (`/aciertos/aprende`)
+
+Por deporte:
+
+- **Mezcla:** cuánto pesa el modelo contra Pinnacle, día por día, según el parche.
+- **Brier por semana:** del modelo, de Pinnacle y de la mezcla.
+- **Resultados por tamaño de edge:** +3 a +5, +5 a +10 y +10 o más.
+- **CLV:** % de picks que vimos a mejor momio que el de cierre. Se mide desde el 20 dic 2026.
+
+## v0.5.1 — 20 dic 2026
+
+### Arreglos
+
+- **Tooltip de forma:** los círculos de los últimos 5 ahora abren un cuadro con fondo sólido, borde y sombra, encima de todo y completo en el celular. En la compu se ve al pasar el mouse; en el celular, al tocar.
+- **Props NFL sin momios:** ESPN dejó de mandar el momio de DraftKings en props de NFL (solo trae la línea). Ahora el momio llega de The Odds API, solo cuando abres los props de un partido de NFL que empieza en menos de 30 h. Se guarda 3 h y se deja una reserva de 80 consultas al mes. Si no hay momio, sale la cajita para escribirlo tú.
+
+### Calibración
+
+- **Props:** % final = 50 % modelo + 50 % casa sin margen. Los conteos (tiros, recepciones, etc.) usan binomial negativa en vez de Poisson, porque varían más de lo que Poisson cree.
+- **Edge sospechoso:** un prop con edge de más de +12 sale **⚠️ revisar** y no entra en Mejores props ni en el SGP.
+- **ML:** un moneyline con EV de más de +12 % (como TB @ DET con +31 %) sale **⚠️ revisar** y nunca es pick. Hándicaps y totales no cambian.
+
 ## v0.5 — 8 dic 2026
 
 Todo lo que cambió desde v0.3 (28 nov – 8 dic 2026).

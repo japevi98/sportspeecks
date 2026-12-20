@@ -73,6 +73,9 @@ async function Content({ searchParams }: { searchParams: PageProps<"/aciertos">[
         <TabLink href="/aciertos?tab=archivo" active={tab === "archivo"}>
           {`Archivo (${new Set(archived.map((s) => s.season)).size})`}
         </TabLink>
+        <Link href="/aciertos/aprende" className="ml-auto self-center text-sm text-muted hover:underline">
+          🧠 ¿El modelo aprende? →
+        </Link>
       </nav>
 
       {tab === "actual" ? (

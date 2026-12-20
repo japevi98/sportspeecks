@@ -7,10 +7,12 @@
 //   Over y Under; si solo hay un lado, se usa el % con margen, que es más exigente).
 // - "Vale si" = el momio a partir del cual el prop ya tiene edge de +3.
 // - Solo con momios de DraftKings (vía ESPN). Sin momio: proyección y %, sin edge.
+// - v0.5.1: con momio, el % es 50 % modelo + 50 % casa sin margen (como el 1X2), y
+//   un edge de más de +12 sale "⚠️ revisar" y no entra a Mejores props ni al SGP.
 
 import type { DefenseRanks, DefenseStat } from "./defense";
 import type { TeamProps } from "./espn";
-import { defaultLine, overProbability, venueWeights, type Prop } from "./stats";
+import { blendProb, defaultLine, MAX_SANE_EDGE, MODEL_WEIGHT, ONE_SIDE_MARGIN, overProbability, venueWeights, type Prop } from "./stats";
 
 export type MarketDef = {
   id: string;
@@ -90,6 +92,8 @@ export type MarketRow = {
   home: boolean;
   /** Lesión según ESPN ("Out", "Questionable (Ankle)") */
   injury?: string;
+  /** Proyección ajustada por la alineación de hoy (lib/props/lineup.ts) */
+  adjusted?: string;
   out: boolean;
   line: number;
   side: "over" | "under";
@@ -100,14 +104,30 @@ export type MarketRow = {
   odds?: number;
   /** Proyección del modelo (promedio con más peso a lo reciente) */
   projection: number;
-  /** % del modelo de que pegue este lado */
+  /** % final de que pegue este lado: 50 % modelo + 50 % casa sin margen (si hay momio; si no, solo el modelo) */
   prob: number;
+  /** % del modelo solo (para recalcular con el momio que escribas tú) */
+  modelProb: number;
+  /** ⚠️ Edge de más de +12: sospechoso, revisar antes de apostar */
+  review?: boolean;
+  /** "¿Por qué?" (v0.5.2): 1 a 3 razones con los datos que usamos */
+  why: string[];
+  /** Cuántas de esas razones respaldan el lado (0 + edge positivo = "Edge sin razón clara: revisar") */
+  whyStrong: number;
   /** % del modelo − % del momio sin margen, en puntos (solo con momio) */
   edge?: number;
   /** Momio a partir del cual hay edge de +3 */
   valeSi?: number;
   /** Veces que pasó la línea (en este lado) en sus últimos 5 */
   last5: { hits: number; of: number };
+  /** Props del día (v0.5.2): acierto de este lado en sus últimos 10, en la temporada (hasta 20) y contra este rival */
+  last10: { hits: number; of: number };
+  season?: { hits: number; of: number };
+  vsRival?: { hits: number; of: number };
+  /** Rival de hoy (abreviatura) */
+  rival?: string;
+  /** Sus últimos 10 valores, del más reciente al más viejo (mini-gráfica) */
+  values: number[];
   /** Ranking de la defensa rival en este rubro (1 = la que menos permite) */
   defense?: { rank: number; teams: number; perGame: number; unit: string };
   games: number;
@@ -124,8 +144,10 @@ export function projection(values: number[]) {
 }
 
 /** Momio americano en el que el prop tiene edge de +3 (o undefined si nunca lo tendría). */
-function valeSiFor(prob: number) {
-  const p = prob - VALE_SI_EDGE;
+function valeSiFor(model: number) {
+  // Con la mezcla (v0.5.1) y un solo momio: edge = 0.5·modelo + 0.5·(i/margen) − i ≥ 3 pts
+  // → i ≤ (0.5·modelo − 0.03) / (1 − 0.5/margen), donde i = % que paga el momio.
+  const p = (MODEL_WEIGHT * model - VALE_SI_EDGE) / (1 - (1 - MODEL_WEIGHT) / ONE_SIDE_MARGIN);
   if (p <= 0.02) return undefined;
   return toAmericanNum(1 / p);
 }
@@ -174,7 +196,10 @@ export function marketRows(def: MarketDef, home: TeamProps, away: TeamProps, ran
     const row = buildRow(def, prop, pl, { ...home, abbr: "" }, null, true, null, h.venue ? mult : undefined);
     if (row) rows.push({ ...row, teamId: "match", sub: prop.label.replace(/ del partido$/, "") });
   }
-  return rows.sort((a, b) => (b.edge ?? -999) - (a.edge ?? -999) || b.prob - a.prob);
+  // Jugadores Out: al final, en gris y sin edge (no juegan hoy).
+  return rows
+    .map((r) => (r.out ? { ...r, edge: undefined } : r))
+    .sort((a, b) => Number(a.out) - Number(b.out) || (b.edge ?? -999) - (a.edge ?? -999) || b.prob - a.prob);
 }
 
 function buildRow(
@@ -195,44 +220,52 @@ function buildRow(
   const b = prop.book;
 
   // Opciones con momio: Over/Under principal (con margen quitado) y líneas alternas de Over.
-  type Opt = { line: number; side: "over" | "under"; odds: number; fair: number };
+  // fair = % de la casa contra el que se mide el edge; noVig = sin margen (para la mezcla).
+  type Opt = { line: number; side: "over" | "under"; odds: number; fair: number; noVig: number };
   const opts: Opt[] = [];
   if (b?.line !== undefined && b.over !== undefined && b.under !== undefined) {
     const io = 1 / toDecimal(b.over), iu = 1 / toDecimal(b.under);
-    opts.push({ line: b.line, side: "over", odds: b.over, fair: io / (io + iu) });
-    opts.push({ line: b.line, side: "under", odds: b.under, fair: iu / (io + iu) });
+    opts.push({ line: b.line, side: "over", odds: b.over, fair: io / (io + iu), noVig: io / (io + iu) });
+    opts.push({ line: b.line, side: "under", odds: b.under, fair: iu / (io + iu), noVig: iu / (io + iu) });
   }
   const yesOnly = def.id === "anyTD" || (def.yesOnly ?? []).some((id) => prop.id.endsWith(`-${id}`));
   const yesNo = prop.kind === "yesno" && !yesOnly;
   if (b && (yesOnly || !opts.length)) {
     // Solo hay "Over" (TD anytime o milestones): el % con margen (más exigente).
-    for (const a of b.alts) opts.push({ line: a.line, side: "over", odds: a.odds, fair: 1 / toDecimal(a.odds) });
+    for (const a of b.alts) {
+      const implied = 1 / toDecimal(a.odds);
+      opts.push({ line: a.line, side: "over", odds: a.odds, fair: implied, noVig: implied / ONE_SIDE_MARGIN });
+    }
   }
 
-  let pick: { line: number; side: "over" | "under"; odds?: number; prob: number; edge?: number };
+  let pick: { line: number; side: "over" | "under"; odds?: number; prob: number; model: number; edge?: number };
   const scored = opts.map((o) => {
-    const prob = o.side === "over" ? pOver(o.line) : 1 - pOver(o.line);
-    return { ...o, prob, edge: prob - o.fair };
+    const model = o.side === "over" ? pOver(o.line) : 1 - pOver(o.line);
+    const prob = blendProb(model, o.noVig);
+    return { ...o, model, prob, edge: prob - o.fair };
   });
   // La línea principal manda; para "Sí" (TD) la de 0.5.
   const main = yesOnly ? scored.filter((o) => o.line === 0.5) : scored.filter((o) => o.line === b?.line);
   const pool = main.length ? main : scored;
   if (pool.length) {
     const best = pool.sort((x, y) => y.edge - x.edge)[0];
-    pick = { line: best.line, side: best.side, odds: best.odds, prob: best.prob, edge: best.edge };
+    pick = { line: best.line, side: best.side, odds: best.odds, prob: best.prob, model: best.model, edge: best.edge };
   } else {
     // Sin momio: línea de la casa si ya la puso, si no la del modelo; el lado más probable.
     // Tiros de un jugador de fútbol: solo "Over" (un defensa con "Under 0.5 tiros" al 99 % no sirve de nada).
     const overOnly = def.overOnly && !pl.id.startsWith("team-") && !pl.id.startsWith("match-");
     const line = b?.line ?? (yesOnly || prop.kind === "yesno" ? 0.5 : Math.max(overOnly ? 0.5 : -Infinity, defaultLine(values)));
     const po = pOver(line);
-    pick = po >= 0.5 || yesOnly || overOnly ? { line, side: "over", prob: po } : { line, side: "under", prob: 1 - po };
+    pick = po >= 0.5 || yesOnly || overOnly ? { line, side: "over", prob: po, model: po } : { line, side: "under", prob: 1 - po, model: 1 - po };
   }
 
+  const hit = (v: number) => (pick.side === "over" ? v > pick.line : v < pick.line);
+  const count = (xs: number[]) => ({ hits: xs.filter(hit).length, of: xs.length });
   const last = values.slice(0, 5);
-  const hits = last.filter((v) => (pick.side === "over" ? v > pick.line : v < pick.line)).length;
+  const hits = last.filter(hit).length;
   const d = def.defense && rival ? ranks?.stats[def.defense]?.[rival.id] : undefined;
   const injury = pl.injury;
+  const why = propWhy({ ...pick, projection: projection(values), hits, of: last.length, rival: rival?.abbr, defense: d && ranks ? { ...d, teams: ranks.teams, unit: def.unit } : undefined, adjusted: pl.adjusted?.[prop.id.slice(pl.id.length + 1)], yes: yesOnly || prop.kind === "yesno" });
   return {
     key: `${def.id}-${pl.id}|${prop.id}`,
     market: def.id,
@@ -243,7 +276,8 @@ function buildRow(
     teamId: team.id,
     home: isHome,
     injury,
-    out: Boolean(injury && /^out\b/i.test(injury)),
+    adjusted: pl.adjusted?.[prop.id.slice(pl.id.length + 1)],
+    out: Boolean(injury && /^(out|injured reserve|suspen|inactive|no es el portero)/i.test(injury)),
     line: pick.line,
     side: pick.side,
     yesOnly,
@@ -251,18 +285,66 @@ function buildRow(
     odds: pick.odds,
     projection: Math.round(projection(values) * 10) / 10,
     prob: Math.round(pick.prob * 100),
+    modelProb: Math.round(pick.model * 1000) / 10,
     edge: pick.edge !== undefined ? Math.round(pick.edge * 1000) / 10 : undefined,
-    valeSi: valeSiFor(pick.prob),
+    review: pick.edge !== undefined && pick.edge * 100 > MAX_SANE_EDGE,
+    valeSi: valeSiFor(pick.model),
     last5: { hits, of: last.length },
+    last10: { hits: values.filter(hit).length, of: values.length },
+    season: prop.season?.length ? count(prop.season.map((x) => x.v)) : undefined,
+    vsRival: rival && prop.season?.some((x) => x.opp === rival.abbr) ? count(prop.season.filter((x) => x.opp === rival.abbr).map((x) => x.v)) : undefined,
+    rival: rival?.abbr || undefined,
+    values,
     defense: d && ranks ? { rank: d.rank, teams: ranks.teams, perGame: d.perGame, unit: def.unit } : undefined,
     games: values.length,
+    why: why.lines,
+    whyStrong: why.strong,
   };
+}
+
+/**
+ * "¿Por qué?" de un prop: plantillas con lo que ya calculamos (últimos 5, proyección,
+ * defensa del rival, ajuste por bajas). Las más fuertes primero, máximo 3.
+ */
+function propWhy(x: {
+  line: number;
+  side: "over" | "under";
+  projection: number;
+  hits: number;
+  of: number;
+  rival?: string;
+  defense?: { rank: number; perGame: number; teams: number; unit: string };
+  adjusted?: string;
+  yes: boolean;
+}) {
+  const r: { text: string; strong: boolean; w: number }[] = [];
+  const what = x.yes ? "lo logró" : `pasó el ${x.side === "over" ? "Over" : "Under"} ${x.line}`;
+  if (x.of >= 3) r.push({ text: `${what[0].toUpperCase()}${what.slice(1)} en ${x.hits} de sus últimos ${x.of}`, strong: x.hits / x.of >= 0.8, w: x.hits / x.of });
+  if (!x.yes) {
+    const gap = (x.projection - x.line) / Math.max(Math.abs(x.line), 1);
+    const good = x.side === "over" ? gap >= 0.15 : gap <= -0.15;
+    r.push({ text: `Proyecta ${Math.round(x.projection * 10) / 10} (línea ${x.line})`, strong: good, w: Math.abs(gap) * 3 });
+  }
+  if (x.defense && x.rival) {
+    const { rank, teams, perGame, unit } = x.defense;
+    const weak = rank > (teams * 2) / 3, tough = rank <= teams / 3;
+    const good = x.side === "over" ? weak : tough;
+    if (good || (x.side === "over" ? tough : weak))
+      r.push({ text: `${x.rival} permite ${perGame} ${unit} por partido (${rank}º de ${teams}${weak ? ", de las peores" : ", de las mejores"})`, strong: good, w: good ? 1.5 : 0.5 });
+  }
+  // El ajuste por bajas respalda el Over si subió su carga, el Under si bajó.
+  if (x.adjusted) {
+    const helps = /\+\d/.test(x.adjusted) === (x.side === "over");
+    r.push({ text: `🔄 ${x.adjusted}${helps ? "" : ` (va en contra del ${x.side === "over" ? "Over" : "Under"})`}`, strong: helps, w: helps ? 2 : 1 });
+  }
+  const top = r.sort((a, b) => Number(b.strong) - Number(a.strong) || b.w - a.w).slice(0, 3);
+  return { lines: top.map((t) => t.text), strong: r.filter((t) => t.strong).length };
 }
 
 /** Las 5 mejores del partido por edge (con momio razonable y sin lesionados fuera). */
 export function bestProps(all: MarketRow[], n = 5) {
   return all
-    .filter((r) => r.edge !== undefined && r.odds !== undefined && Math.abs(r.odds) <= MAX_ABS_ODDS && !r.out && r.games >= 5)
+    .filter((r) => r.edge !== undefined && r.odds !== undefined && Math.abs(r.odds) <= MAX_ABS_ODDS && !r.out && !r.review && r.games >= 5)
     .sort((a, b) => b.edge! - a.edge!)
     .slice(0, n);
 }
@@ -398,7 +480,7 @@ export function simulateParlay(liga: string, legs: MarketRow[], sims = 20_000) {
 export function recommendSgp(liga: string, all: MarketRow[]): Sgp | null {
   if (NO_SGP.has(liga)) return null;
   const ok = all.filter(
-    (r) => r.edge !== undefined && r.edge >= EDGE_MIN_SGP && r.prob >= PROB_MIN_SGP && r.odds !== undefined && Math.abs(r.odds) <= MAX_ABS_ODDS && !r.out && r.games >= 5,
+    (r) => r.edge !== undefined && r.edge >= EDGE_MIN_SGP && r.prob >= PROB_MIN_SGP && r.odds !== undefined && Math.abs(r.odds) <= MAX_ABS_ODDS && !r.out && !r.review && r.games >= 5,
   );
   const build = (side: "over" | "under") => {
     const legs: MarketRow[] = [];

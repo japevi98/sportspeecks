@@ -11,7 +11,7 @@ import { PROPS_LEAGUES } from "./stats";
 // Punto de entrada de la página de props: elige la liga y guarda el resultado
 // en caché (~30 min, porque los lesionados cambian).
 
-function configFor(liga: string): SportConfig | undefined {
+export function configFor(liga: string): SportConfig | undefined {
   if (liga === "nfl") return NFL;
   if (liga === "nba") return NBA;
   if (liga === "nhl") return NHL;
